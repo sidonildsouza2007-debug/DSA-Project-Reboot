@@ -8,13 +8,13 @@ interface V2XMapProps {
   egoLat: number;
   egoLng: number;
   egoHeading: number;
+  unwrappedHeading: number;
   zoneRadius: number;
   nearbyEntities: AnyNode[];
   headingUp: boolean;
 }
 
-function createUserChevronIcon(heading: number, mapBearing: number) {
-  const visualRotation = heading + mapBearing;
+function createUserChevronIcon(visualRotation: number) {
   return L.divIcon({
     className: 'custom-v2x-user-icon',
     html: `
@@ -96,6 +96,7 @@ export function V2XMap({
   egoLat,
   egoLng,
   egoHeading,
+  unwrappedHeading,
   zoneRadius,
   nearbyEntities,
   headingUp,
@@ -135,7 +136,7 @@ export function V2XMap({
     }).addTo(map);
 
     const egoMarker = L.marker([egoLat, egoLng], {
-      icon: createUserChevronIcon(egoHeading, headingUp ? -egoHeading : 0),
+      icon: createUserChevronIcon(headingUp ? 0 : unwrappedHeading),
       zIndexOffset: 1000,
     }).addTo(map);
 
@@ -154,25 +155,26 @@ export function V2XMap({
     };
   }, []);
 
-  // Update ego position, heading, zone circle, and map bearing
+  // Update ego position, heading, zone circle, and map bearing (no animation queue)
   useEffect(() => {
     const map = mapRef.current as (L.Map & { setBearing?: (b: number) => void }) | null;
     if (!map || !egoMarkerRef.current || !zoneCircleRef.current) return;
 
-    const mapBearing = headingUp ? -egoHeading : 0;
+    const mapBearing = headingUp ? -unwrappedHeading : 0;
     if (typeof map.setBearing === 'function') {
       map.setBearing(mapBearing);
     }
 
     if (autoFollow) {
-      map.panTo([egoLat, egoLng], { animate: true, duration: 0.4 });
+      map.setView([egoLat, egoLng], map.getZoom(), { animate: false });
     }
 
+    // In Heading-Up mode, keep user chevron fixed pointing straight UP (0deg)
     egoMarkerRef.current.setLatLng([egoLat, egoLng]);
-    egoMarkerRef.current.setIcon(createUserChevronIcon(egoHeading, mapBearing));
+    egoMarkerRef.current.setIcon(createUserChevronIcon(headingUp ? 0 : unwrappedHeading));
     zoneCircleRef.current.setLatLng([egoLat, egoLng]);
     zoneCircleRef.current.setRadius(zoneRadius);
-  }, [egoLat, egoLng, egoHeading, zoneRadius, headingUp, autoFollow]);
+  }, [egoLat, egoLng, unwrappedHeading, zoneRadius, headingUp, autoFollow]);
 
   // Update nearby entities
   useEffect(() => {

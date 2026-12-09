@@ -14,6 +14,7 @@ import {
 import { V2XMap } from './components/V2XMap';
 import { AnyNode, RelativeDirection, VehicleTypeOption, ZoneAlert } from './types';
 import { speakTopAlert } from './utils/speechAlert';
+import { useSmoothHeading } from './hooks/useSmoothHeading';
 
 const SERVER_URL = import.meta.env.VITE_SERVER_URL || 'http://localhost:3001';
 const STORAGE_KEY = 'vanet_v2x_vehicle_profile';
@@ -51,10 +52,13 @@ export default function App() {
   // Live GPS + Compass state
   const [egoLat, setEgoLat] = useState<number | null>(null);
   const [egoLng, setEgoLng] = useState<number | null>(null);
+  const [egoSpeedMs, setEgoSpeedMs] = useState(0);
   const [egoSpeedKmh, setEgoSpeedKmh] = useState(0);
-  const [egoHeading, setEgoHeading] = useState(0);
+  const [gpsHeading, setGpsHeading] = useState<number | null>(null);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [zoneRadius, setZoneRadius] = useState(1000);
+
+  const { heading: egoHeading, unwrappedHeading } = useSmoothHeading(gpsHeading, egoSpeedMs);
 
   // Zone data from server
   const [nearbyEntities, setNearbyEntities] = useState<AnyNode[]>([]);
@@ -123,13 +127,13 @@ export default function App() {
         setEgoLng(pos.coords.longitude);
 
         const speedMs = pos.coords.speed ?? 0;
-        const moving = speedMs > 1.5;
-        isMovingRef.current = moving;
+        setEgoSpeedMs(speedMs);
         setEgoSpeedKmh(Math.round(speedMs * 3.6));
-
-        if (moving && pos.coords.heading !== null && !Number.isNaN(pos.coords.heading)) {
-          setEgoHeading(Math.round(pos.coords.heading));
-        }
+        setGpsHeading(
+          pos.coords.heading !== null && !Number.isNaN(pos.coords.heading)
+            ? pos.coords.heading
+            : null
+        );
       },
       (err) => {
         setGpsError(`GPS Error: ${err.message}`);
@@ -138,32 +142,6 @@ export default function App() {
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
-  }, []);
-
-  // Compass sensor fusion: DeviceOrientationEvent when stationary or turning
-  useEffect(() => {
-    const handleOrientation = (event: DeviceOrientationEvent & { webkitCompassHeading?: number }) => {
-      if (isMovingRef.current) return;
-
-      let compassHeading: number | null = null;
-      if (typeof event.webkitCompassHeading === 'number') {
-        compassHeading = event.webkitCompassHeading;
-      } else if (event.alpha !== null) {
-        compassHeading = (360 - event.alpha) % 360;
-      }
-
-      if (compassHeading !== null && !Number.isNaN(compassHeading)) {
-        setEgoHeading(Math.round(compassHeading));
-      }
-    };
-
-    window.addEventListener('deviceorientationabsolute', handleOrientation as EventListener, true);
-    window.addEventListener('deviceorientation', handleOrientation as EventListener, true);
-
-    return () => {
-      window.removeEventListener('deviceorientationabsolute', handleOrientation as EventListener, true);
-      window.removeEventListener('deviceorientation', handleOrientation as EventListener, true);
-    };
   }, []);
 
   // Emit telemetry to server whenever ego state changes
@@ -371,6 +349,7 @@ export default function App() {
                 egoLat={egoLat}
                 egoLng={egoLng}
                 egoHeading={egoHeading}
+                unwrappedHeading={unwrappedHeading}
                 zoneRadius={zoneRadius}
                 nearbyEntities={nearbyEntities}
                 headingUp={headingUp}
