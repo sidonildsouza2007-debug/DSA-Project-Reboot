@@ -1,0 +1,17 @@
+{
+  "name": "vanet-v2x-server",
+  "version": "1.0.0",
+  "description": "VANET / V2X Real-Time Node & Zone Alert System Backend",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test tests/dsa.test.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  }
+}
