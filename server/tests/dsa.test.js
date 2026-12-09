@@ -5,6 +5,7 @@ import {
   haversineDistance,
   computeCPA,
   isInForwardCone,
+  getRelativeDirection,
 } from '../dsa/VectorMath.js';
 import { MinHeap } from '../dsa/MinHeap.js';
 
@@ -33,6 +34,13 @@ test('VectorMath isInForwardCone checks ±20 degree cone', () => {
   assert.equal(isInForwardCone(0, 15, 20), true);
   assert.equal(isInForwardCone(0, 345, 20), true);
   assert.equal(isInForwardCone(0, 45, 20), false);
+});
+
+test('VectorMath getRelativeDirection classifies FRONT, RIGHT, BACK, LEFT', () => {
+  assert.equal(getRelativeDirection(90, 100), 'FRONT');
+  assert.equal(getRelativeDirection(90, 180), 'RIGHT');
+  assert.equal(getRelativeDirection(90, 270), 'BACK');
+  assert.equal(getRelativeDirection(90, 0), 'LEFT');
 });
 
 test('MinHeap orders alerts by priority then timeToReach', () => {

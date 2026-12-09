@@ -4,48 +4,82 @@ import {
   AlertTriangle,
   Car,
   Compass,
+  Edit3,
   Navigation,
   Radio,
   ShieldAlert,
-  Trash2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { V2XMap } from './components/V2XMap';
-import { AnyNode, NodeType, ZoneAlert } from './types';
+import { AnyNode, RelativeDirection, VehicleTypeOption, ZoneAlert } from './types';
 import { speakTopAlert } from './utils/speechAlert';
 
 const SERVER_URL = import.meta.env.VITE_SERVER_URL || 'http://localhost:3001';
+const STORAGE_KEY = 'vanet_v2x_vehicle_profile';
 
-// Default coordinates (Bengaluru, India) for Simulation Mode
-const DEFAULT_LAT = 12.9716;
-const DEFAULT_LNG = 77.5946;
+const VEHICLE_TYPES: VehicleTypeOption[] = [
+  'Car',
+  'Two-Wheeler / Bike',
+  'Bus / Truck',
+  'Ambulance',
+  'Fire Truck',
+  'Police',
+];
+
+const DIR_BADGE_STYLES: Record<RelativeDirection, string> = {
+  FRONT: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+  RIGHT: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+  LEFT: 'bg-purple-500/20 text-purple-300 border-purple-500/40',
+  BACK: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
+};
 
 export default function App() {
   const socketRef = useRef<Socket | null>(null);
 
   const [connected, setConnected] = useState(false);
-  const [mode, setMode] = useState<'GPS' | 'SIMULATION'>('SIMULATION');
   const [muted, setMuted] = useState(false);
+  const [headingUp, setHeadingUp] = useState(true);
 
-  // Ego vehicle state
-  const [vehicleNumber, setVehicleNumber] = useState('KA-19-AB-1001');
-  const [egoLat, setEgoLat] = useState(DEFAULT_LAT);
-  const [egoLng, setEgoLng] = useState(DEFAULT_LNG);
-  const [egoSpeedKmh, setEgoSpeedKmh] = useState(36); // 10 m/s
-  const [egoHeading, setEgoHeading] = useState(0); // North
+  // Vehicle Registration Profile (persisted in localStorage)
+  const [vehicleNumber, setVehicleNumber] = useState('');
+  const [vehicleType, setVehicleType] = useState<VehicleTypeOption>('Car');
+  const [showModal, setShowModal] = useState(false);
+  const [formNumber, setFormNumber] = useState('');
+  const [formType, setFormType] = useState<VehicleTypeOption>('Car');
+
+  // Live GPS + Compass state
+  const [egoLat, setEgoLat] = useState<number | null>(null);
+  const [egoLng, setEgoLng] = useState<number | null>(null);
+  const [egoSpeedKmh, setEgoSpeedKmh] = useState(0);
+  const [egoHeading, setEgoHeading] = useState(0);
+  const [gpsError, setGpsError] = useState<string | null>(null);
   const [zoneRadius, setZoneRadius] = useState(1000);
-  const [driveMyNode, setDriveMyNode] = useState(false);
-
-  // Simulation spawn controls
-  const [spawnType, setSpawnType] = useState<NodeType>('VEHICLE');
-  const [spawnSpeedKmh, setSpawnSpeedKmh] = useState(40);
-  const [spawnHeading, setSpawnHeading] = useState(180);
 
   // Zone data from server
   const [nearbyEntities, setNearbyEntities] = useState<AnyNode[]>([]);
   const [alerts, setAlerts] = useState<ZoneAlert[]>([]);
   const [totalNodes, setTotalNodes] = useState(0);
+
+  const isMovingRef = useRef(false);
+
+  // Load saved vehicle profile on mount
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.vehicleNumber) {
+          setVehicleNumber(parsed.vehicleNumber);
+          setVehicleType(parsed.vehicleType || 'Car');
+          return;
+        }
+      }
+    } catch {
+      // ignore parse errors
+    }
+    setShowModal(true);
+  }, []);
 
   // Connect to Socket.io server
   useEffect(() => {
@@ -54,11 +88,14 @@ export default function App() {
 
     socket.on('connect', () => setConnected(true));
     socket.on('disconnect', () => setConnected(false));
-    socket.on('zone:update', (data: { nearbyEntities: AnyNode[]; alerts: ZoneAlert[]; totalNodes: number }) => {
-      setNearbyEntities(data.nearbyEntities);
-      setAlerts(data.alerts);
-      setTotalNodes(data.totalNodes);
-    });
+    socket.on(
+      'zone:update',
+      (data: { nearbyEntities: AnyNode[]; alerts: ZoneAlert[]; totalNodes: number }) => {
+        setNearbyEntities(data.nearbyEntities);
+        setAlerts(data.alerts);
+        setTotalNodes(data.totalNodes);
+      }
+    );
 
     return () => {
       socket.disconnect();
@@ -72,104 +109,162 @@ export default function App() {
     }
   }, [alerts, muted]);
 
-  // Live GPS Mode: watchPosition
+  // Live GPS: navigator.geolocation.watchPosition
   useEffect(() => {
-    if (mode !== 'GPS' || !('geolocation' in navigator)) return;
+    if (!('geolocation' in navigator)) {
+      setGpsError('Geolocation is not supported by this browser.');
+      return;
+    }
 
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
+        setGpsError(null);
         setEgoLat(pos.coords.latitude);
         setEgoLng(pos.coords.longitude);
-        if (pos.coords.speed !== null && !Number.isNaN(pos.coords.speed)) {
-          setEgoSpeedKmh(Math.round(pos.coords.speed * 3.6));
-        }
-        if (pos.coords.heading !== null && !Number.isNaN(pos.coords.heading)) {
+
+        const speedMs = pos.coords.speed ?? 0;
+        const moving = speedMs > 1.5;
+        isMovingRef.current = moving;
+        setEgoSpeedKmh(Math.round(speedMs * 3.6));
+
+        if (moving && pos.coords.heading !== null && !Number.isNaN(pos.coords.heading)) {
           setEgoHeading(Math.round(pos.coords.heading));
         }
       },
-      (err) => console.warn('Geolocation error:', err.message),
-      { enableHighAccuracy: true, maximumAge: 1000, timeout: 5000 }
+      (err) => {
+        setGpsError(`GPS Error: ${err.message}`);
+      },
+      { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [mode]);
+  }, []);
 
-  // Simulation Mode: "Drive My Node" auto-move every 1s
+  // Compass sensor fusion: DeviceOrientationEvent when stationary or turning
   useEffect(() => {
-    if (mode !== 'SIMULATION' || !driveMyNode || egoSpeedKmh <= 0) return;
+    const handleOrientation = (event: DeviceOrientationEvent & { webkitCompassHeading?: number }) => {
+      if (isMovingRef.current) return;
 
-    const timer = setInterval(() => {
-      const speedMs = egoSpeedKmh / 3.6;
-      const rad = (egoHeading * Math.PI) / 180;
-      const dNorth = speedMs * Math.cos(rad);
-      const dEast = speedMs * Math.sin(rad);
-      setEgoLat((lat) => lat + dNorth / 111320);
-      setEgoLng((lng) => lng + dEast / (111320 * Math.cos((egoLat * Math.PI) / 180)));
-    }, 1000);
+      let compassHeading: number | null = null;
+      if (typeof event.webkitCompassHeading === 'number') {
+        compassHeading = event.webkitCompassHeading;
+      } else if (event.alpha !== null) {
+        compassHeading = (360 - event.alpha) % 360;
+      }
 
-    return () => clearInterval(timer);
-  }, [mode, driveMyNode, egoSpeedKmh, egoHeading, egoLat]);
+      if (compassHeading !== null && !Number.isNaN(compassHeading)) {
+        setEgoHeading(Math.round(compassHeading));
+      }
+    };
+
+    window.addEventListener('deviceorientationabsolute', handleOrientation as EventListener, true);
+    window.addEventListener('deviceorientation', handleOrientation as EventListener, true);
+
+    return () => {
+      window.removeEventListener('deviceorientationabsolute', handleOrientation as EventListener, true);
+      window.removeEventListener('deviceorientation', handleOrientation as EventListener, true);
+    };
+  }, []);
 
   // Emit telemetry to server whenever ego state changes
   useEffect(() => {
-    if (!socketRef.current?.connected) return;
+    if (!socketRef.current?.connected || !vehicleNumber || egoLat === null || egoLng === null) return;
     socketRef.current.emit('telemetry:update', {
       vehicleNumber,
+      vehicleType,
       lat: egoLat,
       lng: egoLng,
       speed: egoSpeedKmh / 3.6,
       heading: egoHeading,
       zoneRadius,
     });
-  }, [connected, vehicleNumber, egoLat, egoLng, egoSpeedKmh, egoHeading, zoneRadius]);
+  }, [connected, vehicleNumber, vehicleType, egoLat, egoLng, egoSpeedKmh, egoHeading, zoneRadius]);
 
-  const handleMapClick = (lat: number, lng: number) => {
-    if (mode !== 'SIMULATION' || !socketRef.current) return;
+  const handleSaveProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = formNumber.trim().toUpperCase();
+    if (!trimmed) return;
+    setVehicleNumber(trimmed);
+    setVehicleType(formType);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ vehicleNumber: trimmed, vehicleType: formType }));
+    setShowModal(false);
+  };
 
-    if (spawnType === 'VEHICLE') {
-      socketRef.current.emit('sim:spawn', {
-        type: 'VEHICLE',
-        vehicleNumber: `SIM-${Math.floor(100 + Math.random() * 900)}`,
-        lat,
-        lng,
-        speed: spawnSpeedKmh / 3.6,
-        heading: spawnHeading,
-      });
-    } else if (spawnType === 'EMERGENCY') {
-      const types = ['AMBULANCE', 'FIRE', 'POLICE'] as const;
-      socketRef.current.emit('sim:spawn', {
-        type: 'EMERGENCY',
-        vehicleNumber: `EMG-${Math.floor(10 + Math.random() * 90)}`,
-        emergencyType: types[Math.floor(Math.random() * types.length)],
-        lat,
-        lng,
-        speed: spawnSpeedKmh / 3.6,
-        heading: spawnHeading,
-        sirenActive: true,
-      });
-    } else if (spawnType === 'TRAFFIC_SIGNAL') {
-      socketRef.current.emit('sim:spawn', {
-        type: 'TRAFFIC_SIGNAL',
-        lat,
-        lng,
-        state: 'RED',
-        remainingSeconds: 15,
-      });
-    } else if (spawnType === 'TRAFFIC_SIGN') {
-      const signs = ['SPEED_LIMIT_40', 'SCHOOL_ZONE', 'STOP', 'SHARP_TURN'] as const;
-      socketRef.current.emit('sim:spawn', {
-        type: 'TRAFFIC_SIGN',
-        lat,
-        lng,
-        signType: signs[Math.floor(Math.random() * signs.length)],
-      });
-    }
+  const openEditModal = () => {
+    setFormNumber(vehicleNumber);
+    setFormType(vehicleType);
+    setShowModal(true);
   };
 
   const topAlert = alerts[0] ?? null;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+      {/* Vehicle Registration Modal */}
+      {showModal && (
+        <div className="fixed inset-0 z-[2000] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveProfile}
+            className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-sky-500/15 text-sky-400">
+                <Car className="w-6 h-6" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold">Vehicle Registration</h2>
+                <p className="text-xs text-slate-400">
+                  Enter your vehicle details to broadcast live V2X telemetry.
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">
+                Vehicle Number
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="e.g., KA-19-AB-1234"
+                value={formNumber}
+                onChange={(e) => setFormNumber(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm uppercase focus:outline-none focus:border-sky-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">
+                Vehicle Type
+              </label>
+              <select
+                value={formType}
+                onChange={(e) => setFormType(e.target.value as VehicleTypeOption)}
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-sky-500"
+              >
+                {VEHICLE_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+              {(formType === 'Ambulance' || formType === 'Fire Truck' || formType === 'Police') && (
+                <p className="text-[11px] text-rose-400 mt-1.5">
+                  Emergency vehicle selected: your node will broadcast high-priority alerts to nearby vehicles.
+                </p>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-sm transition"
+            >
+              Start Live V2X Tracking
+            </button>
+          </form>
+        </div>
+      )}
+
       {/* Top Bar */}
       <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -179,7 +274,7 @@ export default function App() {
           <div>
             <h1 className="text-base font-bold tracking-tight">VANET / V2X Zone Alert System</h1>
             <p className="text-xs text-slate-400">
-              Quadtree Spatial Index • CPA Vector Math • Min-Heap Priority Queue
+              {vehicleNumber ? `${vehicleType} • ${vehicleNumber}` : 'Unregistered Node'}
             </p>
           </div>
         </div>
@@ -193,28 +288,30 @@ export default function App() {
             }`}
           >
             <span className={`w-2 h-2 rounded-full ${connected ? 'bg-emerald-400' : 'bg-rose-400'}`} />
-            {connected ? `Connected (${totalNodes} nodes)` : 'Disconnected'}
+            {connected ? `Live (${totalNodes} nodes)` : 'Disconnected'}
           </span>
 
-          {/* Mode Switcher */}
-          <div className="flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
-            <button
-              onClick={() => setMode('SIMULATION')}
-              className={`px-3 py-1 text-xs font-semibold rounded-md transition ${
-                mode === 'SIMULATION' ? 'bg-sky-500 text-slate-950' : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Simulation
-            </button>
-            <button
-              onClick={() => setMode('GPS')}
-              className={`px-3 py-1 text-xs font-semibold rounded-md transition ${
-                mode === 'GPS' ? 'bg-sky-500 text-slate-950' : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Live GPS
-            </button>
-          </div>
+          {/* Heading-Up vs North-Up Toggle */}
+          <button
+            onClick={() => setHeadingUp((h) => !h)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+              headingUp
+                ? 'bg-sky-500/15 text-sky-300 border-sky-500/40'
+                : 'bg-slate-800 text-slate-300 border-slate-700'
+            }`}
+          >
+            <Compass className="w-4 h-4" />
+            {headingUp ? 'Heading-Up' : 'North-Up'}
+          </button>
+
+          {/* Edit Details */}
+          <button
+            onClick={openEditModal}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
+          >
+            <Edit3 className="w-3.5 h-3.5" />
+            Edit Details
+          </button>
 
           {/* Mute Toggle */}
           <button
@@ -235,6 +332,12 @@ export default function App() {
       <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 p-4">
         {/* Map + Top Alert Banner */}
         <section className="lg:col-span-8 flex flex-col gap-3 min-h-[450px]">
+          {gpsError && (
+            <div className="px-4 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs">
+              {gpsError} — Ensure location permissions are enabled on HTTPS.
+            </div>
+          )}
+
           {topAlert && (
             <div
               className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border ${
@@ -263,15 +366,20 @@ export default function App() {
           )}
 
           <div className="flex-1">
-            <V2XMap
-              egoLat={egoLat}
-              egoLng={egoLng}
-              egoHeading={egoHeading}
-              zoneRadius={zoneRadius}
-              nearbyEntities={nearbyEntities}
-              mode={mode}
-              onMapClick={handleMapClick}
-            />
+            {egoLat !== null && egoLng !== null ? (
+              <V2XMap
+                egoLat={egoLat}
+                egoLng={egoLng}
+                egoHeading={egoHeading}
+                zoneRadius={zoneRadius}
+                nearbyEntities={nearbyEntities}
+                headingUp={headingUp}
+              />
+            ) : (
+              <div className="w-full h-full min-h-[420px] rounded-xl border border-slate-800 bg-slate-900 flex items-center justify-center text-sm text-slate-400">
+                Acquiring live GPS coordinates...
+              </div>
+            )}
           </div>
         </section>
 
@@ -281,18 +389,8 @@ export default function App() {
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
             <h2 className="text-sm font-bold text-slate-200 flex items-center gap-2">
               <Car className="w-4 h-4 text-sky-400" />
-              Ego Vehicle Telemetry
+              Live Vehicle Telemetry
             </h2>
-
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">Vehicle Number</label>
-              <input
-                type="text"
-                value={vehicleNumber}
-                onChange={(e) => setVehicleNumber(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-sky-500"
-              />
-            </div>
 
             <div>
               <div className="flex justify-between text-xs mb-1">
@@ -326,110 +424,14 @@ export default function App() {
             </div>
 
             <div className="text-xs font-mono text-slate-400 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2">
-              {egoLat.toFixed(5)}, {egoLng.toFixed(5)}
+              {egoLat !== null && egoLng !== null
+                ? `${egoLat.toFixed(5)}, ${egoLng.toFixed(5)}`
+                : 'Waiting for GPS...'}
             </div>
           </div>
 
-          {/* Simulation Controls */}
-          {mode === 'SIMULATION' && (
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-slate-200">Simulation Controls</h2>
-                <button
-                  onClick={() => socketRef.current?.emit('sim:clear')}
-                  className="inline-flex items-center gap-1 text-xs text-rose-400 hover:text-rose-300"
-                >
-                  <Trash2 className="w-3.5 h-3.5" /> Clear Virtual
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-lg px-3 py-2">
-                <span className="text-xs font-medium">Drive My Node (Auto-Move)</span>
-                <button
-                  onClick={() => setDriveMyNode((d) => !d)}
-                  className={`px-2.5 py-1 rounded text-xs font-semibold ${
-                    driveMyNode ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'
-                  }`}
-                >
-                  {driveMyNode ? 'Moving' : 'Stopped'}
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[11px] text-slate-400">My Speed ({egoSpeedKmh} km/h)</label>
-                  <input
-                    type="range"
-                    min={0}
-                    max={120}
-                    value={egoSpeedKmh}
-                    onChange={(e) => setEgoSpeedKmh(Number(e.target.value))}
-                    className="w-full accent-sky-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-400">My Heading ({egoHeading}°)</label>
-                  <input
-                    type="range"
-                    min={0}
-                    max={359}
-                    value={egoHeading}
-                    onChange={(e) => setEgoHeading(Number(e.target.value))}
-                    className="w-full accent-sky-500"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-slate-800 space-y-2">
-                <label className="block text-xs text-slate-400">Click Map to Spawn:</label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(['VEHICLE', 'EMERGENCY', 'TRAFFIC_SIGNAL', 'TRAFFIC_SIGN'] as NodeType[]).map((t) => (
-                    <button
-                      key={t}
-                      onClick={() => setSpawnType(t)}
-                      className={`px-2 py-1.5 rounded-lg text-xs font-semibold border transition ${
-                        spawnType === t
-                          ? 'bg-sky-500/20 border-sky-500 text-sky-300'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {t.replace('_', ' ')}
-                    </button>
-                  ))}
-                </div>
-
-                {(spawnType === 'VEHICLE' || spawnType === 'EMERGENCY') && (
-                  <div className="grid grid-cols-2 gap-2 pt-1">
-                    <div>
-                      <label className="block text-[11px] text-slate-400">Spawn Speed ({spawnSpeedKmh} km/h)</label>
-                      <input
-                        type="range"
-                        min={0}
-                        max={120}
-                        value={spawnSpeedKmh}
-                        onChange={(e) => setSpawnSpeedKmh(Number(e.target.value))}
-                        className="w-full accent-amber-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-slate-400">Spawn Heading ({spawnHeading}°)</label>
-                      <input
-                        type="range"
-                        min={0}
-                        max={359}
-                        value={spawnHeading}
-                        onChange={(e) => setSpawnHeading(Number(e.target.value))}
-                        className="w-full accent-amber-500"
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
           {/* Active Nodes in Zone */}
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex-1 flex flex-col min-h-[200px]">
+          <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex-1 flex flex-col min-h-[240px]">
             <h2 className="text-sm font-bold text-slate-200 flex items-center justify-between mb-2">
               <span className="flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-400" />
@@ -438,30 +440,44 @@ export default function App() {
               <span className="text-xs font-mono text-slate-400">{nearbyEntities.length}</span>
             </h2>
 
-            <div className="space-y-2 overflow-y-auto max-h-[260px] pr-1">
+            <div className="space-y-2 overflow-y-auto max-h-[340px] pr-1">
               {nearbyEntities.length === 0 ? (
-                <p className="text-xs text-slate-500 py-4 text-center">
-                  No nodes detected within {zoneRadius}m.
+                <p className="text-xs text-slate-500 py-6 text-center">
+                  No live nodes detected within {zoneRadius}m.
                 </p>
               ) : (
                 nearbyEntities.map((node) => (
                   <div
                     key={node.id}
-                    className="bg-slate-950 border border-slate-800 rounded-lg p-2.5 flex items-center justify-between text-xs"
+                    className="bg-slate-950 border border-slate-800 rounded-lg p-2.5 flex items-center justify-between gap-2 text-xs"
                   >
-                    <div>
-                      <div className="font-semibold text-slate-200">
-                        {node.type === 'VEHICLE' && node.vehicleNumber}
-                        {node.type === 'EMERGENCY' && `${node.emergencyType} (${node.vehicleNumber})`}
-                        {node.type === 'TRAFFIC_SIGNAL' && `Signal: ${node.state} (${node.remainingSeconds}s)`}
-                        {node.type === 'TRAFFIC_SIGN' && node.signType.replace(/_/g, ' ')}
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-semibold text-slate-200">
+                          {node.type === 'VEHICLE' &&
+                            `${node.vehicleType || 'Car'} • ${node.vehicleNumber}`}
+                          {node.type === 'EMERGENCY' &&
+                            `${node.vehicleType || node.emergencyType} • ${node.vehicleNumber}`}
+                          {node.type === 'TRAFFIC_SIGNAL' &&
+                            `Signal: ${node.state} (${node.remainingSeconds}s)`}
+                          {node.type === 'TRAFFIC_SIGN' && node.signType.replace(/_/g, ' ')}
+                        </span>
+                        {node.relativeDirection && (
+                          <span
+                            className={`px-1.5 py-0.5 text-[10px] font-bold rounded border ${
+                              DIR_BADGE_STYLES[node.relativeDirection]
+                            }`}
+                          >
+                            {node.relativeDirection}
+                          </span>
+                        )}
                       </div>
                       <div className="text-slate-400 font-mono">
                         {node.distance}m • {node.bearing}°
                       </div>
                     </div>
                     {node.timeToReach !== null && node.timeToReach !== undefined && (
-                      <span className="px-2 py-1 rounded bg-amber-500/15 text-amber-300 font-mono font-bold">
+                      <span className="px-2 py-1 rounded bg-amber-500/15 text-amber-300 font-mono font-bold shrink-0">
                         {node.timeToReach}s
                       </span>
                     )}

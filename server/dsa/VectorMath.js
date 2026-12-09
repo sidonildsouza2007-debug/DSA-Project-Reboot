@@ -95,3 +95,15 @@ export function isInForwardCone(headingDeg, bearingDeg, coneHalfAngle = 20) {
   const diff = ((bearingDeg - headingDeg + 540) % 360) - 180;
   return Math.abs(diff) <= coneHalfAngle;
 }
+
+/**
+ * Classify target bearing relative to ego vehicle's heading into
+ * FRONT, RIGHT, LEFT, or BACK quadrants.
+ */
+export function getRelativeDirection(egoHeadingDeg, targetBearingDeg) {
+  const delta = ((targetBearingDeg - egoHeadingDeg + 540) % 360) - 180;
+  if (delta >= -45 && delta <= 45) return 'FRONT';
+  if (delta > 45 && delta < 135) return 'RIGHT';
+  if (delta < -45 && delta > -135) return 'LEFT';
+  return 'BACK';
+}

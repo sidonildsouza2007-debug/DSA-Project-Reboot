@@ -1,5 +1,15 @@
 export type NodeType = 'VEHICLE' | 'EMERGENCY' | 'TRAFFIC_SIGNAL' | 'TRAFFIC_SIGN';
 
+export type VehicleTypeOption =
+  | 'Car'
+  | 'Two-Wheeler / Bike'
+  | 'Bus / Truck'
+  | 'Ambulance'
+  | 'Fire Truck'
+  | 'Police';
+
+export type RelativeDirection = 'FRONT' | 'BACK' | 'LEFT' | 'RIGHT';
+
 export interface BaseNode {
   id: string;
   type: NodeType;
@@ -7,6 +17,7 @@ export interface BaseNode {
   lng: number;
   distance?: number;
   bearing?: number;
+  relativeDirection?: RelativeDirection;
   timeToReach?: number | null;
   alertPriority?: number | null;
 }
@@ -14,14 +25,16 @@ export interface BaseNode {
 export interface VehicleNode extends BaseNode {
   type: 'VEHICLE';
   vehicleNumber: string;
-  speed: number; // m/s
-  heading: number; // degrees
+  vehicleType?: VehicleTypeOption;
+  speed: number;
+  heading: number;
   timestamp: number;
 }
 
 export interface EmergencyNode extends BaseNode {
   type: 'EMERGENCY';
   vehicleNumber: string;
+  vehicleType?: VehicleTypeOption;
   emergencyType: 'AMBULANCE' | 'FIRE' | 'POLICE';
   speed: number;
   heading: number;
@@ -47,6 +60,7 @@ export interface ZoneAlert {
   priority: number;
   distance: number;
   timeToReach: number | null;
+  relativeDirection?: RelativeDirection;
   message: string;
   target: AnyNode;
 }
