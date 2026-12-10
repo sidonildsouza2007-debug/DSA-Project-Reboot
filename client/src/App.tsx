@@ -55,6 +55,8 @@ export default function App() {
   const [egoSpeedMs, setEgoSpeedMs] = useState(0);
   const [egoSpeedKmh, setEgoSpeedKmh] = useState(0);
   const [gpsHeading, setGpsHeading] = useState<number | null>(null);
+  const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
+  const bestAccuracyRef = useRef<number>(Infinity);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [zoneRadius, setZoneRadius] = useState(1000);
   const zoneRadiusRef = useRef(zoneRadius);
@@ -131,7 +133,16 @@ export default function App() {
 
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
+        const acc = pos.coords.accuracy;
+        if (bestAccuracyRef.current < 40 && acc > 100) {
+          return;
+        }
+        if (acc < bestAccuracyRef.current) {
+          bestAccuracyRef.current = acc;
+        }
+
         setGpsError(null);
+        setGpsAccuracy(Math.round(acc));
         setEgoLat(pos.coords.latitude);
         setEgoLng(pos.coords.longitude);
 
@@ -147,7 +158,7 @@ export default function App() {
       (err) => {
         setGpsError(`GPS Error: ${err.message}`);
       },
-      { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
@@ -376,6 +387,8 @@ export default function App() {
                 unwrappedHeading={unwrappedHeading}
                 unwrappedHeadingRef={unwrappedHeadingRef}
                 zoneRadius={zoneRadius}
+                gpsAccuracy={gpsAccuracy}
+                vehicleNumber={vehicleNumber}
                 nearbyEntities={nearbyEntities}
                 headingUp={headingUp}
               />
@@ -432,10 +445,15 @@ export default function App() {
               </div>
             </div>
 
-            <div className="text-xs font-mono text-slate-400 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2">
-              {egoLat !== null && egoLng !== null
-                ? `${egoLat.toFixed(5)}, ${egoLng.toFixed(5)}`
-                : 'Waiting for GPS...'}
+            <div className="text-xs font-mono text-slate-400 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 flex items-center justify-between">
+              <span>
+                {egoLat !== null && egoLng !== null
+                  ? `${egoLat.toFixed(5)}, ${egoLng.toFixed(5)}`
+                  : 'Waiting for GPS...'}
+              </span>
+              {gpsAccuracy !== null && (
+                <span className="text-sky-400 font-semibold">±{gpsAccuracy}m</span>
+              )}
             </div>
           </div>
 

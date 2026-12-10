@@ -11,6 +11,8 @@ interface V2XMapProps {
   unwrappedHeading: number;
   unwrappedHeadingRef?: MutableRefObject<number>;
   zoneRadius: number;
+  gpsAccuracy?: number | null;
+  vehicleNumber?: string;
   nearbyEntities: AnyNode[];
   headingUp: boolean;
 }
@@ -35,58 +37,105 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 /**
- * Generates a GeoJSON Polygon approximating a circle of `radiusMeters` around `[lng, lat]`.
+ * Generates a GeoJSON FeatureCollection containing:
+ * 1. A 64-point circular Polygon (`shape: 'circle'`)
+ * 2. An axis-aligned rectangular Polygon (`shape: 'quadtree-box'`)
+ * Returns an empty FeatureCollection when `radiusMeters <= 0`.
  */
-function createZoneCircleGeoJSON(
+function createZoneGeoJSON(
   lng: number,
   lat: number,
   radiusMeters: number,
   steps = 64
-): GeoJSON.Feature<GeoJSON.Polygon> {
-  const coords: [number, number][] = [];
-  const earthRadius = 6371000;
-  const latRad = (lat * Math.PI) / 180;
-  const dLat = radiusMeters / earthRadius;
-  const dLng = dLat / Math.cos(latRad);
-
-  for (let i = 0; i <= steps; i++) {
-    const theta = (i / steps) * 2 * Math.PI;
-    const pLat = lat + dLat * Math.sin(theta) * (180 / Math.PI);
-    const pLng = lng + dLng * Math.cos(theta) * (180 / Math.PI);
-    coords.push([pLng, pLat]);
+): GeoJSON.FeatureCollection {
+  if (radiusMeters <= 0) {
+    return {
+      type: 'FeatureCollection',
+      features: [],
+    };
   }
 
+  const degLng = radiusMeters / (111320 * Math.cos((lat * Math.PI) / 180));
+  const degLat = radiusMeters / 110574;
+
+  const circleCoords: [number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const theta = (i / steps) * 2 * Math.PI;
+    const pLat = lat + degLat * Math.sin(theta);
+    const pLng = lng + degLng * Math.cos(theta);
+    circleCoords.push([pLng, pLat]);
+  }
+
+  const minLng = lng - degLng;
+  const maxLng = lng + degLng;
+  const minLat = lat - degLat;
+  const maxLat = lat + degLat;
+
+  const boxCoords: [number, number][] = [
+    [minLng, minLat],
+    [maxLng, minLat],
+    [maxLng, maxLat],
+    [minLng, maxLat],
+    [minLng, minLat],
+  ];
+
   return {
-    type: 'Feature',
-    properties: {},
-    geometry: {
-      type: 'Polygon',
-      coordinates: [coords],
-    },
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: { shape: 'circle' },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [circleCoords],
+        },
+      },
+      {
+        type: 'Feature',
+        properties: { shape: 'quadtree-box' },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [boxCoords],
+        },
+      },
+    ],
   };
 }
 
-function createUserMarkerElement(): {
+function createUserMarkerElement(vehicleNumber?: string): {
   root: HTMLDivElement;
   arrowEl: HTMLDivElement;
 } {
   const root = document.createElement('div');
   root.style.cssText =
-    'position:relative;width:64px;height:64px;display:flex;align-items:center;justify-content:center;pointer-events:none;';
+    'position:relative;width:40px;height:40px;display:flex;align-items:center;justify-content:center;pointer-events:none;';
 
   // Translucent accuracy halo
   const halo = document.createElement('div');
   halo.style.cssText =
-    'position:absolute;inset:8px;border-radius:9999px;background:rgba(56,189,248,0.18);border:1px solid rgba(56,189,248,0.45);';
+    'position:absolute;inset:2px;border-radius:9999px;background:rgba(56,189,248,0.18);border:1px solid rgba(56,189,248,0.45);';
   root.appendChild(halo);
 
   // Inner rotatable container (NEVER rotate .maplibregl-marker directly)
   const arrowEl = document.createElement('div');
   arrowEl.style.cssText =
-    'width:56px;height:56px;display:flex;align-items:center;justify-content:center;position:relative;will-change:transform;';
+    'width:40px;height:40px;display:flex;align-items:center;justify-content:center;position:relative;will-change:transform;';
   arrowEl.innerHTML = `
-    <svg width="56" height="56" viewBox="0 0 56 56" style="position:absolute;inset:0;pointer-events:none;">
+    <svg width="40" height="40" viewBox="0 0 56 56" style="position:absolute;inset:0;pointer-events:none;">
       <defs>
         <linearGradient id="fovGrad" x1="0%" y1="100%" x2="0%" y2="0%">
           <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.45" />
@@ -95,12 +144,20 @@ function createUserMarkerElement(): {
       </defs>
       <path d="M28 28 L10 4 A26 26 0 0 1 46 4 Z" fill="url(#fovGrad)" />
     </svg>
-    <svg width="28" height="28" viewBox="0 0 24 24" style="filter:drop-shadow(0 0 8px rgba(56,189,248,0.9));position:relative;z-index:2;">
+    <svg width="24" height="24" viewBox="0 0 24 24" style="filter:drop-shadow(0 0 8px rgba(56,189,248,0.9));position:relative;z-index:2;">
       <polygon points="12,2 21,20 12,16 3,20" fill="#38bdf8" stroke="#0f172a" stroke-width="1.8" stroke-linejoin="round" />
       <polygon points="12,2 21,20 12,16" fill="#7dd3fc" opacity="0.7" />
     </svg>
   `;
   root.appendChild(arrowEl);
+
+  if (vehicleNumber) {
+    const badge = document.createElement('div');
+    badge.style.cssText =
+      'position:absolute;top:44px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.85);color:#e2e8f0;font-size:10px;font-family:monospace;padding:1px 5px;border-radius:4px;border:1px solid rgba(56,189,248,0.4);white-space:nowrap;';
+    badge.textContent = vehicleNumber;
+    root.appendChild(badge);
+  }
 
   return { root, arrowEl };
 }
@@ -170,12 +227,16 @@ export function V2XMap({
   unwrappedHeading,
   unwrappedHeadingRef,
   zoneRadius,
+  gpsAccuracy,
+  vehicleNumber,
   nearbyEntities,
   headingUp,
 }: V2XMapProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [autoFollow, setAutoFollow] = useState(true);
+  const [mapLoaded, setMapLoaded] = useState(false);
+  const hasInitialFixRef = useRef(false);
   const autoFollowRef = useRef(true);
   const headingUpRef = useRef(headingUp);
   const zoneRadiusRef = useRef(zoneRadius);
@@ -210,15 +271,52 @@ export function V2XMap({
     zoneRadiusRef.current = zoneRadius;
   }, [zoneRadius]);
 
-  // Immediately resize zone-circle GeoJSON when zoneRadius or ego coordinates change
+  // Immediately resize zone-source GeoJSON when zoneRadius, ego coordinates, or mapLoaded change
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
-    const zoneSource = map.getSource('zone-circle') as maplibregl.GeoJSONSource | undefined;
+    if (!map || !mapLoaded) return;
+    const zoneSource = map.getSource('zone-source') as maplibregl.GeoJSONSource | undefined;
     if (zoneSource) {
-      zoneSource.setData(createZoneCircleGeoJSON(egoLng, egoLat, zoneRadius));
+      zoneSource.setData(createZoneGeoJSON(egoLng, egoLat, zoneRadius));
     }
-  }, [zoneRadius, egoLat, egoLng]);
+  }, [zoneRadius, egoLat, egoLng, mapLoaded]);
+
+  // Smoothly adjust map zoom when zoneRadius changes so the circle perimeter remains visible
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded || zoneRadius <= 0) return;
+    const idealZoom = Math.min(16.5, Math.max(12.5, 16.2 - Math.log2(zoneRadius / 150)));
+    map.easeTo({ zoom: idealZoom, duration: 300 });
+  }, [zoneRadius, mapLoaded]);
+
+  // Update inner GPS accuracy ring GeoJSON
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const accSource = map.getSource('gps-accuracy-source') as maplibregl.GeoJSONSource | undefined;
+    if (!accSource) return;
+    if (!gpsAccuracy || gpsAccuracy <= 0) {
+      accSource.setData({ type: 'FeatureCollection', features: [] });
+      return;
+    }
+    const degLng = gpsAccuracy / (111320 * Math.cos((egoLat * Math.PI) / 180));
+    const degLat = gpsAccuracy / 110574;
+    const coords: [number, number][] = [];
+    for (let i = 0; i <= 48; i++) {
+      const theta = (i / 48) * 2 * Math.PI;
+      coords.push([egoLng + degLng * Math.cos(theta), egoLat + degLat * Math.sin(theta)]);
+    }
+    accSource.setData({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'Polygon', coordinates: [coords] },
+        },
+      ],
+    });
+  }, [gpsAccuracy, egoLat, egoLng, mapLoaded]);
 
   // Update ego target coordinates on GPS tick
   useEffect(() => {
@@ -263,41 +361,85 @@ export function V2XMap({
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
 
-    map.on('dragstart', () => {
-      setAutoFollow(false);
+    map.on('dragstart', (e) => {
+      if (e.originalEvent) {
+        setAutoFollow(false);
+      }
     });
 
     map.on('load', () => {
-      map.addSource('zone-circle', {
+      map.addSource('zone-source', {
         type: 'geojson',
-        data: createZoneCircleGeoJSON(egoLng, egoLat, zoneRadiusRef.current),
+        data: createZoneGeoJSON(egoLng, egoLat, zoneRadiusRef.current),
       });
 
       map.addLayer({
         id: 'zone-circle-fill',
         type: 'fill',
-        source: 'zone-circle',
+        source: 'zone-source',
+        filter: ['==', ['get', 'shape'], 'circle'],
         paint: {
           'fill-color': '#38bdf8',
-          'fill-opacity': 0.08,
+          'fill-opacity': 0.1,
         },
       });
 
       map.addLayer({
         id: 'zone-circle-outline',
         type: 'line',
-        source: 'zone-circle',
+        source: 'zone-source',
+        filter: ['==', ['get', 'shape'], 'circle'],
         paint: {
           'line-color': '#38bdf8',
           'line-width': 2,
-          'line-opacity': 0.75,
-          'line-dasharray': [3, 3],
+          'line-opacity': 0.85,
         },
       });
+
+      map.addLayer({
+        id: 'quadtree-box-outline',
+        type: 'line',
+        source: 'zone-source',
+        filter: ['==', ['get', 'shape'], 'quadtree-box'],
+        paint: {
+          'line-color': '#64748b',
+          'line-width': 1.5,
+          'line-opacity': 0.8,
+          'line-dasharray': [4, 4],
+        },
+      });
+
+      map.addSource('gps-accuracy-source', {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      });
+
+      map.addLayer({
+        id: 'gps-accuracy-fill',
+        type: 'fill',
+        source: 'gps-accuracy-source',
+        paint: {
+          'fill-color': '#38bdf8',
+          'fill-opacity': 0.12,
+        },
+      });
+
+      map.addLayer({
+        id: 'gps-accuracy-outline',
+        type: 'line',
+        source: 'gps-accuracy-source',
+        paint: {
+          'line-color': '#38bdf8',
+          'line-width': 1,
+          'line-opacity': 0.45,
+        },
+      });
+
+      setMapLoaded(true);
     });
 
     // Create User (Ego) Marker
-    const { root, arrowEl } = createUserMarkerElement();
+    const { root, arrowEl } = createUserMarkerElement(vehicleNumber);
     const egoMarker = new maplibregl.Marker({ element: root, anchor: 'center' })
       .setLngLat([egoLng, egoLat])
       .addTo(map);
@@ -396,9 +538,21 @@ export function V2XMap({
       const ego = egoStateRef.current;
 
       if (map && ego.marker) {
-        // Lerp ego position
-        ego.currentLat = lerp(ego.currentLat, ego.targetLat, 0.14);
-        ego.currentLng = lerp(ego.currentLng, ego.targetLng, 0.14);
+        // Snap immediately on first GPS fix or >50m jump; lerp small continuous movements
+        const distJump = haversineMeters(
+          ego.currentLat,
+          ego.currentLng,
+          ego.targetLat,
+          ego.targetLng
+        );
+        if (!hasInitialFixRef.current || distJump > 50) {
+          ego.currentLat = ego.targetLat;
+          ego.currentLng = ego.targetLng;
+          hasInitialFixRef.current = true;
+        } else {
+          ego.currentLat = lerp(ego.currentLat, ego.targetLat, 0.18);
+          ego.currentLng = lerp(ego.currentLng, ego.targetLng, 0.18);
+        }
         ego.marker.setLngLat([ego.currentLng, ego.currentLat]);
 
         // Read 60fps smoothed heading directly from ref
@@ -415,11 +569,11 @@ export function V2XMap({
           });
         }
 
-        // Update zone circle GeoJSON
-        const zoneSource = map.getSource('zone-circle') as maplibregl.GeoJSONSource | undefined;
+        // Update zone circle & Quadtree bounding box GeoJSON
+        const zoneSource = map.getSource('zone-source') as maplibregl.GeoJSONSource | undefined;
         if (zoneSource) {
           zoneSource.setData(
-            createZoneCircleGeoJSON(ego.currentLng, ego.currentLat, zoneRadiusRef.current)
+            createZoneGeoJSON(ego.currentLng, ego.currentLat, zoneRadiusRef.current)
           );
         }
 
