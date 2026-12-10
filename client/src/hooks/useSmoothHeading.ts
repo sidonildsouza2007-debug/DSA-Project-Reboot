@@ -96,5 +96,5 @@ export function useSmoothHeading(gpsHeading: number | null, gpsSpeedMs: number) 
     return () => cancelAnimationFrame(rafId);
   }, []);
 
-  return { heading, unwrappedHeading };
+  return { heading, unwrappedHeading, unwrappedHeadingRef: currentUnwrappedRef };
 }

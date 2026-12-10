@@ -58,7 +58,7 @@ export default function App() {
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [zoneRadius, setZoneRadius] = useState(1000);
 
-  const { heading: egoHeading, unwrappedHeading } = useSmoothHeading(gpsHeading, egoSpeedMs);
+  const { heading: egoHeading, unwrappedHeading, unwrappedHeadingRef } = useSmoothHeading(gpsHeading, egoSpeedMs);
 
   // Zone data from server
   const [nearbyEntities, setNearbyEntities] = useState<AnyNode[]>([]);
@@ -350,6 +350,7 @@ export default function App() {
                 egoLng={egoLng}
                 egoHeading={egoHeading}
                 unwrappedHeading={unwrappedHeading}
+                unwrappedHeadingRef={unwrappedHeadingRef}
                 zoneRadius={zoneRadius}
                 nearbyEntities={nearbyEntities}
                 headingUp={headingUp}
