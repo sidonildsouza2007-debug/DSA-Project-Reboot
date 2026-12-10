@@ -79,19 +79,14 @@ function computeTiltCompensatedHeading(
   let east: number;
   let north: number;
 
-  if (Math.abs(cB) >= 0.25) {
-    // Device relatively flat: project device top edge (+Y) onto Earth East/North plane
-    east = -cA * sG * sB - sA * cB;
-    north = -sA * sG * sB + cA * cB;
+  if (Math.abs(cB) < 0.4) {
+    // Upright or car-mounted: project back-camera vector (-Z) onto Earth East/North plane
+    east = -cA * sG - sA * sB * cG;
+    north = -sA * sG + cA * sB * cG;
   } else {
-    // Upright car mount: project back-camera vector (-Z) onto Earth East/North plane
-    east = -cA * sG * cB + sA * sB;
-    north = -sA * sG * cB - cA * sB;
-  }
-
-  // Fallback if degenerate
-  if (Math.abs(east) < 1e-6 && Math.abs(north) < 1e-6) {
-    return (360 - alphaDeg + screenAngleDeg + 360) % 360;
+    // Flat: project top edge (+Y) onto Earth East/North plane
+    east = -sA * cB;
+    north = cA * cB;
   }
 
   let heading = (Math.atan2(east, north) * 180) / Math.PI;
@@ -109,17 +104,24 @@ export function useAccurateHeading(
   gpsLat: number | null,
   gpsLng: number | null,
   gpsHeading: number | null,
-  gpsSpeedMs: number
+  gpsSpeedMs: number,
+  gpsAccuracy: number | null = null,
+  compassOffset = 0
 ) {
   const targetHeadingRef = useRef<number>(0);
   const currentUnwrappedRef = useRef<number>(0);
   const lastGpsFixRef = useRef<{ lat: number; lng: number } | null>(null);
   const lastGpsMoveTimeRef = useRef<number>(0);
+  const compassOffsetRef = useRef<number>(compassOffset);
+
+  useEffect(() => {
+    compassOffsetRef.current = compassOffset;
+  }, [compassOffset]);
 
   const [heading, setHeading] = useState<number>(0);
   const [unwrappedHeading, setUnwrappedHeading] = useState<number>(0);
 
-  // 1. GPS Course-Over-Ground (Priority When Moving)
+  // 1. GPS Course-Over-Ground (Only when genuinely moving, never on stationary jitter)
   useEffect(() => {
     if (
       gpsLat === null ||
@@ -137,11 +139,12 @@ export function useAccurateHeading(
     }
 
     const dist = haversineDistanceMeters(prev.lat, prev.lng, gpsLat, gpsLng);
-    if (dist >= MIN_GPS_DISPLACEMENT_M) {
+    const minDisplacement = Math.max(10, (gpsAccuracy ?? 10) * 0.9);
+    if (gpsSpeedMs > 2.2 || dist > minDisplacement) {
       lastGpsFixRef.current = { lat: gpsLat, lng: gpsLng };
       lastGpsMoveTimeRef.current = Date.now();
 
-      if (gpsSpeedMs > 1.5 && gpsHeading !== null && !Number.isNaN(gpsHeading)) {
+      if (gpsSpeedMs > 2.2 && gpsHeading !== null && !Number.isNaN(gpsHeading)) {
         targetHeadingRef.current = gpsHeading;
       } else {
         targetHeadingRef.current = forwardBearingDeg(
@@ -152,7 +155,7 @@ export function useAccurateHeading(
         );
       }
     }
-  }, [gpsLat, gpsLng, gpsHeading, gpsSpeedMs]);
+  }, [gpsLat, gpsLng, gpsHeading, gpsSpeedMs, gpsAccuracy]);
 
   // 2. 3D Tilt-Compensated Absolute Compass (When Stationary)
   useEffect(() => {
@@ -186,7 +189,7 @@ export function useAccurateHeading(
       }
 
       if (rawHeading !== null && !Number.isNaN(rawHeading)) {
-        targetHeadingRef.current = rawHeading;
+        targetHeadingRef.current = (rawHeading + compassOffsetRef.current + 360) % 360;
       }
     };
 

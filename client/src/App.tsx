@@ -56,6 +56,7 @@ export default function App() {
   const [egoSpeedKmh, setEgoSpeedKmh] = useState(0);
   const [gpsHeading, setGpsHeading] = useState<number | null>(null);
   const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
+  const [compassOffset, setCompassOffset] = useState(0);
   const bestAccuracyRef = useRef<number>(Infinity);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [zoneRadius, setZoneRadius] = useState(1000);
@@ -69,7 +70,7 @@ export default function App() {
     cardinal: egoCardinal,
     unwrappedHeading,
     unwrappedHeadingRef,
-  } = useAccurateHeading(egoLat, egoLng, gpsHeading, egoSpeedMs);
+  } = useAccurateHeading(egoLat, egoLng, gpsHeading, egoSpeedMs, gpsAccuracy, compassOffset);
 
   // Zone data from server
   const [nearbyEntities, setNearbyEntities] = useState<AnyNode[]>([]);
@@ -426,6 +427,27 @@ export default function App() {
                 step={50}
                 value={zoneRadius}
                 onChange={(e) => setZoneRadius(Number(e.target.value))}
+                className="w-full accent-sky-500 cursor-pointer"
+              />
+            </div>
+
+            <div
+              className="relative z-30 pointer-events-auto"
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-slate-400">Compass Calibration Offset</span>
+                <span className="font-mono text-sky-400 font-semibold">{compassOffset > 0 ? `+${compassOffset}` : compassOffset}°</span>
+              </div>
+              <input
+                type="range"
+                min={-180}
+                max={180}
+                step={1}
+                value={compassOffset}
+                onChange={(e) => setCompassOffset(Number(e.target.value))}
                 className="w-full accent-sky-500 cursor-pointer"
               />
             </div>

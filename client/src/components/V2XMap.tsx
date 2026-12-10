@@ -481,15 +481,9 @@ export function V2XMap({
       let arrowEl: HTMLDivElement | null = null;
       let isStatic = false;
 
-      if (e.nodeType === 'VEHICLE' || e.nodeType === 'EMERGENCY') {
-        const isEmergency = e.nodeType === 'EMERGENCY';
-        const isThreat = Boolean(e.isThreat);
-        const color = isEmergency ? '#ef4444' : isThreat ? '#f97316' : '#10b981';
-        const label = `${e.vehicleNumber} · ${e.vehicleType}`;
-        const created = createVehicleMarkerElement(color, label, isThreat, isEmergency);
-        root = created.root;
-        arrowEl = created.arrowEl;
-      } else if (e.nodeType === 'TRAFFIC_SIGNAL') {
+      const category = e.nodeCategory || e.nodeType || e.type || 'VEHICLE';
+
+      if (category === 'SIGNAL' || category === 'TRAFFIC_SIGNAL') {
         isStatic = true;
         const bg =
           e.signalState === 'RED'
@@ -498,9 +492,17 @@ export function V2XMap({
             ? '#eab308'
             : '#22c55e';
         root = createStaticMarkerElement(bg, '🚦', e.signalState);
-      } else {
+      } else if (category === 'SIGN' || category === 'TRAFFIC_SIGN') {
         isStatic = true;
         root = createStaticMarkerElement('#f59e0b', '⚠', e.signType || 'SIGN');
+      } else {
+        const isEmergency = category === 'EMERGENCY';
+        const isThreat = Boolean(e.isThreat);
+        const color = isEmergency ? '#ef4444' : isThreat ? '#f97316' : '#10b981';
+        const label = `${e.vehicleNumber || 'NODE'} · ${e.vehicleType || 'Car'}`;
+        const created = createVehicleMarkerElement(color, label, isThreat, isEmergency);
+        root = created.root;
+        arrowEl = created.arrowEl;
       }
 
       const marker = new maplibregl.Marker({ element: root, anchor: 'center' })

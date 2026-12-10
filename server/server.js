@@ -56,6 +56,7 @@ io.on('connection', (socket) => {
     const ego = {
       id: socket.id,
       type: isEmergency ? 'EMERGENCY' : 'VEHICLE',
+      nodeCategory: isEmergency ? 'EMERGENCY' : 'VEHICLE',
       vehicleType,
       emergencyType: isEmergency
         ? vehicleType === 'Ambulance'
