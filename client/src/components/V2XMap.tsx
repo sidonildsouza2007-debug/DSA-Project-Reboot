@@ -328,30 +328,68 @@ export function V2XMap({
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
 
+    const olaApiKey = import.meta.env.VITE_OLA_MAPS_API_KEY as string | undefined;
+    const mapplsApiKey = import.meta.env.VITE_MAPPLS_API_KEY as string | undefined;
+
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
-      style: {
-        version: 8,
-        sources: {
-          osm: {
-            type: 'raster',
-            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-            tileSize: 256,
-            attribution: '&copy; OpenStreetMap contributors',
-          },
-        },
-        layers: [
-          {
-            id: 'osm-tiles',
-            type: 'raster',
-            source: 'osm',
-            paint: {
-              'raster-brightness-max': 0.65,
-              'raster-saturation': -0.35,
-              'raster-contrast': 0.15,
+      style: olaApiKey
+        ? `https://api.olamaps.io/tiles/vector/v1/styles/default-dark-standard/style.json?api_key=${olaApiKey}`
+        : mapplsApiKey
+        ? {
+            version: 8,
+            sources: {
+              mappls: {
+                type: 'raster',
+                tiles: [
+                  `https://apis.mappls.com/advancedmaps/v1/${mapplsApiKey}/still_map/{z}/{x}/{y}.png`,
+                ],
+                tileSize: 256,
+                attribution: '&copy; Mappls / MapmyIndia',
+              },
             },
+            layers: [
+              {
+                id: 'mappls-tiles',
+                type: 'raster',
+                source: 'mappls',
+                paint: {
+                  'raster-brightness-max': 0.7,
+                  'raster-saturation': -0.25,
+                  'raster-contrast': 0.15,
+                },
+              },
+            ],
+          }
+        : {
+            version: 8,
+            sources: {
+              osm: {
+                type: 'raster',
+                tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+                tileSize: 256,
+                attribution: '&copy; OpenStreetMap contributors',
+              },
+            },
+            layers: [
+              {
+                id: 'osm-tiles',
+                type: 'raster',
+                source: 'osm',
+                paint: {
+                  'raster-brightness-max': 0.65,
+                  'raster-saturation': -0.35,
+                  'raster-contrast': 0.15,
+                },
+              },
+            ],
           },
-        ],
+      transformRequest: (url) => {
+        if (olaApiKey && url.includes('api.olamaps.io') && !url.includes('api_key=')) {
+          const separator = url.includes('?') ? '&' : '?';
+          return { url: `${url}${separator}api_key=${olaApiKey}` };
+        }
+        return { url };
       },
       center: [egoLng, egoLat],
       zoom: 17,
