@@ -14,7 +14,7 @@ import {
 import { V2XMap } from './components/V2XMap';
 import { AnyNode, RelativeDirection, VehicleTypeOption, ZoneAlert } from './types';
 import { speakTopAlert } from './utils/speechAlert';
-import { useSmoothHeading } from './hooks/useSmoothHeading';
+import { useAccurateHeading } from './hooks/useAccurateHeading';
 
 const SERVER_URL = import.meta.env.VITE_SERVER_URL || 'http://localhost:3001';
 const STORAGE_KEY = 'vanet_v2x_vehicle_profile';
@@ -58,7 +58,12 @@ export default function App() {
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [zoneRadius, setZoneRadius] = useState(1000);
 
-  const { heading: egoHeading, unwrappedHeading, unwrappedHeadingRef } = useSmoothHeading(gpsHeading, egoSpeedMs);
+  const {
+    heading: egoHeading,
+    cardinal: egoCardinal,
+    unwrappedHeading,
+    unwrappedHeadingRef,
+  } = useAccurateHeading(egoLat, egoLng, gpsHeading, egoSpeedMs);
 
   // Zone data from server
   const [nearbyEntities, setNearbyEntities] = useState<AnyNode[]>([]);
@@ -162,6 +167,15 @@ export default function App() {
     e.preventDefault();
     const trimmed = formNumber.trim().toUpperCase();
     if (!trimmed) return;
+
+    // Request iOS Safari compass permission on user gesture if supported
+    const DevOrient = window.DeviceOrientationEvent as unknown as {
+      requestPermission?: () => Promise<'granted' | 'denied'>;
+    };
+    if (DevOrient && typeof DevOrient.requestPermission === 'function') {
+      DevOrient.requestPermission().catch(() => {});
+    }
+
     setVehicleNumber(trimmed);
     setVehicleType(formType);
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ vehicleNumber: trimmed, vehicleType: formType }));
@@ -399,7 +413,7 @@ export default function App() {
                 <div className="text-[11px] text-slate-400 flex items-center gap-1">
                   <Compass className="w-3 h-3" /> Heading
                 </div>
-                <div className="text-base font-mono font-bold">{egoHeading}°</div>
+                <div className="text-base font-mono font-bold">{egoHeading}° {egoCardinal}</div>
               </div>
             </div>
 

@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/vite-env.d.ts","./src/components/v2xmap.tsx","./src/hooks/usesmoothheading.ts","./src/utils/speechalert.ts"],"version":"5.6.3"}
+{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/vite-env.d.ts","./src/components/v2xmap.tsx","./src/hooks/useaccurateheading.ts","./src/hooks/usesmoothheading.ts","./src/utils/speechalert.ts"],"version":"5.6.3"}
