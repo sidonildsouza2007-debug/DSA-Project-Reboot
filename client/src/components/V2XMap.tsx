@@ -210,6 +210,16 @@ export function V2XMap({
     zoneRadiusRef.current = zoneRadius;
   }, [zoneRadius]);
 
+  // Immediately resize zone-circle GeoJSON when zoneRadius or ego coordinates change
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const zoneSource = map.getSource('zone-circle') as maplibregl.GeoJSONSource | undefined;
+    if (zoneSource) {
+      zoneSource.setData(createZoneCircleGeoJSON(egoLng, egoLat, zoneRadius));
+    }
+  }, [zoneRadius, egoLat, egoLng]);
+
   // Update ego target coordinates on GPS tick
   useEffect(() => {
     egoStateRef.current.targetLat = egoLat;

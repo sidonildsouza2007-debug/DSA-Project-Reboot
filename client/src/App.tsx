@@ -57,6 +57,10 @@ export default function App() {
   const [gpsHeading, setGpsHeading] = useState<number | null>(null);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [zoneRadius, setZoneRadius] = useState(1000);
+  const zoneRadiusRef = useRef(zoneRadius);
+  useEffect(() => {
+    zoneRadiusRef.current = zoneRadius;
+  }, [zoneRadius]);
 
   const {
     heading: egoHeading,
@@ -148,6 +152,12 @@ export default function App() {
 
     return () => navigator.geolocation.clearWatch(watchId);
   }, []);
+
+  // Emit immediate zone radius update whenever slider changes
+  useEffect(() => {
+    if (!socketRef.current?.connected) return;
+    socketRef.current.emit('update_zone_radius', { zoneRadius });
+  }, [zoneRadius]);
 
   // Emit telemetry to server whenever ego state changes
   useEffect(() => {
@@ -386,7 +396,12 @@ export default function App() {
               Live Vehicle Telemetry
             </h2>
 
-            <div>
+            <div
+              className="relative z-30 pointer-events-auto"
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+            >
               <div className="flex justify-between text-xs mb-1">
                 <span className="text-slate-400">Detection Zone Radius</span>
                 <span className="font-mono text-sky-400 font-semibold">{zoneRadius} m</span>
@@ -398,7 +413,7 @@ export default function App() {
                 step={50}
                 value={zoneRadius}
                 onChange={(e) => setZoneRadius(Number(e.target.value))}
-                className="w-full accent-sky-500"
+                className="w-full accent-sky-500 cursor-pointer"
               />
             </div>
 

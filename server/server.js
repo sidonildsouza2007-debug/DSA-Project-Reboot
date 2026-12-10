@@ -80,6 +80,15 @@ io.on('connection', (socket) => {
     socket.emit('zone:update', { nearbyEntities, alerts, totalNodes: allEntities.length });
   });
 
+  socket.on('update_zone_radius', (payload) => {
+    const ego = nodes.get(socket.id);
+    if (!ego) return;
+    ego.zoneRadius = payload?.zoneRadius ?? 1000;
+    const allEntities = Array.from(nodes.values());
+    const { nearbyEntities, alerts } = evaluateZone(ego, allEntities, ego.zoneRadius);
+    socket.emit('zone:update', { nearbyEntities, alerts, totalNodes: allEntities.length });
+  });
+
   socket.on('disconnect', () => {
     nodes.delete(socket.id);
     console.log(`Node disconnected: ${socket.id}`);
