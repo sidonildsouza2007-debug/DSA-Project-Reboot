@@ -1,7 +1,7 @@
 {
-  "name": "vanet-v2x-server",
+  "name": "vehicle-detection-and-accident-prevention-server",
   "version": "1.0.0",
-  "description": "VANET / V2X Real-Time Node & Zone Alert System Backend",
+  "description": "Vehicle Detection and Accident Prevention Backend",
   "main": "server.js",
   "type": "module",
   "scripts": {

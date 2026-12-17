@@ -97,5 +97,5 @@ io.on('connection', (socket) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`VANET/V2X Server listening on port ${PORT}`);
+  console.log(`Vehicle Detection and Accident Prevention Server listening on port ${PORT}`);
 });

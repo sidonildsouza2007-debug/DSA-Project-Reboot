@@ -4,7 +4,13 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { Compass, Crosshair } from 'lucide-react';
 import { AnyNode } from '../types';
 import { computeZoneRadii, ZoneLevel } from '../utils/zonePhysics';
-import { DestinationInfo, DestinationSearch } from './DestinationSearch';
+import {
+  computeSafestRoute,
+  GraphNode,
+  haversineMeters as routeHaversineMeters,
+  SafeRouteResult,
+} from '../dsa/routeGraph';
+import { DestinationInfo, DestinationSearch, RouteStats } from './DestinationSearch';
 import { CompassHud, SpeedometerHud } from './MapHudOverlays';
 
 interface V2XMapProps {
@@ -87,14 +93,22 @@ function createZoneGeoJSON(
   speedMs = 0,
   steps = 64
 ): GeoJSON.FeatureCollection {
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || greenZoneMax <= 0) {
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    Math.abs(lat) > 90 ||
+    Math.abs(lng) > 180 ||
+    !Number.isFinite(greenZoneMax) ||
+    greenZoneMax <= 0
+  ) {
     return {
       type: 'FeatureCollection',
       features: [],
     };
   }
 
-  const { redRadius, yellowRadius, greenRadius } = computeZoneRadii(speedMs, greenZoneMax);
+  const normalizedMax = greenZoneMax <= 5 ? greenZoneMax * 1000 : greenZoneMax;
+  const { redRadius, yellowRadius, greenRadius } = computeZoneRadii(speedMs, normalizedMax);
 
   const degLng = greenRadius / (111320 * Math.cos((lat * Math.PI) / 180));
   const degLat = greenRadius / 110574;
@@ -277,8 +291,13 @@ export function V2XMap({
   const [destination, setDestination] = useState<DestinationInfo | null>(null);
   const [routeDistanceMeters, setRouteDistanceMeters] = useState<number | null>(null);
   const [routeEtaSeconds, setRouteEtaSeconds] = useState<number | null>(null);
+  const [routeStats, setRouteStats] = useState<RouteStats | null>(null);
+  const [routeToast, setRouteToast] = useState<string | null>(null);
   const destMarkerRef = useRef<maplibregl.Marker | null>(null);
   const routeCoordsRef = useRef<[number, number][]>([]);
+  const routeResultRef = useRef<SafeRouteResult | null>(null);
+  const ensureLayersRef = useRef<(() => void) | null>(null);
+  const warnedZoneMissingRef = useRef(false);
   const hasInitialFixRef = useRef(false);
   const autoFollowRef = useRef(true);
   const headingUpRef = useRef(headingUp);
@@ -330,7 +349,15 @@ export function V2XMap({
     if (!map || !mapLoaded) return;
     const zoneSource = map.getSource('zone-source') as maplibregl.GeoJSONSource | undefined;
     if (zoneSource) {
-      zoneSource.setData(createZoneGeoJSON(egoLng, egoLat, zoneRadius, egoSpeedKmh / 3.6));
+      const data = createZoneGeoJSON(egoLng, egoLat, zoneRadius, egoSpeedKmh / 3.6);
+      zoneSource.setData(data);
+      if (data.features.length === 0 && !warnedZoneMissingRef.current && Number.isFinite(egoLat) && Number.isFinite(egoLng)) {
+        warnedZoneMissingRef.current = true;
+        console.warn('[V2XMap] zone-source GeoJSON is empty despite valid GPS coordinates.');
+      }
+    } else if (!warnedZoneMissingRef.current && Number.isFinite(egoLat) && Number.isFinite(egoLng)) {
+      warnedZoneMissingRef.current = true;
+      console.warn('[V2XMap] zone-source is missing when valid GPS coordinates arrived.');
     }
   }, [zoneRadius, egoSpeedKmh, egoLat, egoLng, mapLoaded]);
 
@@ -437,11 +464,32 @@ export function V2XMap({
       }
     });
 
-    const ensureZoneLayers = () => {
+    const ensureZoneAndRouteLayers = () => {
+      if (!map.isStyleLoaded()) return;
+
       if (!map.getSource('zone-source')) {
         map.addSource('zone-source', {
           type: 'geojson',
           data: createZoneGeoJSON(egoLng, egoLat, zoneRadiusRef.current, egoSpeedMsRef.current),
+        });
+      }
+
+      if (!map.getSource('destination-route-source')) {
+        map.addSource('destination-route-source', {
+          type: 'geojson',
+          data:
+            routeCoordsRef.current.length >= 2
+              ? {
+                  type: 'FeatureCollection',
+                  features: [
+                    {
+                      type: 'Feature',
+                      properties: {},
+                      geometry: { type: 'LineString', coordinates: routeCoordsRef.current },
+                    },
+                  ],
+                }
+              : { type: 'FeatureCollection', features: [] },
         });
       }
 
@@ -453,7 +501,7 @@ export function V2XMap({
           filter: ['==', ['get', 'zone'], 'GREEN'],
           paint: {
             'fill-color': '#22c55e',
-            'fill-opacity': 0.14,
+            'fill-opacity': 0.18,
           },
         });
       }
@@ -466,7 +514,7 @@ export function V2XMap({
           filter: ['==', ['get', 'zone'], 'GREEN'],
           paint: {
             'line-color': '#22c55e',
-            'line-width': 2,
+            'line-width': 2.5,
           },
         });
       }
@@ -479,7 +527,7 @@ export function V2XMap({
           filter: ['==', ['get', 'zone'], 'YELLOW'],
           paint: {
             'fill-color': '#eab308',
-            'fill-opacity': 0.22,
+            'fill-opacity': 0.24,
           },
         });
       }
@@ -505,7 +553,7 @@ export function V2XMap({
           filter: ['==', ['get', 'zone'], 'RED'],
           paint: {
             'fill-color': '#ef4444',
-            'fill-opacity': 0.3,
+            'fill-opacity': 0.34,
           },
         });
       }
@@ -530,30 +578,31 @@ export function V2XMap({
           source: 'zone-source',
           filter: ['==', ['get', 'zone'], 'QUADTREE'],
           paint: {
-            'line-color': '#94a3b8',
+            'line-color': '#cbd5e1',
             'line-width': 1.5,
             'line-dasharray': [4, 4],
           },
         });
       }
 
-      if (map.getLayer('destination-route-line')) {
-        map.moveLayer('destination-route-line');
-      }
-    };
-
-    map.on('style.load', ensureZoneLayers);
-
-    map.on('load', () => {
-      map.resize();
-      ensureZoneLayers();
-
-      if (!map.getSource('destination-route-source')) {
-        map.addSource('destination-route-source', {
-          type: 'geojson',
-          data: { type: 'FeatureCollection', features: [] },
+      if (!map.getLayer('destination-route-casing')) {
+        map.addLayer({
+          id: 'destination-route-casing',
+          type: 'line',
+          source: 'destination-route-source',
+          layout: {
+            'line-join': 'round',
+            'line-cap': 'round',
+          },
+          paint: {
+            'line-color': '#0f172a',
+            'line-width': 7,
+            'line-opacity': 0.85,
+          },
         });
+      }
 
+      if (!map.getLayer('destination-route-line')) {
         map.addLayer({
           id: 'destination-route-line',
           type: 'line',
@@ -565,11 +614,38 @@ export function V2XMap({
           paint: {
             'line-color': '#38bdf8',
             'line-width': 4,
-            'line-opacity': 0.85,
+            'line-opacity': 0.92,
             'line-dasharray': [2, 1.5],
           },
         });
       }
+
+      const stackOrder = [
+        'zone-green-fill',
+        'zone-green-line',
+        'zone-yellow-fill',
+        'zone-yellow-line',
+        'zone-red-fill',
+        'zone-red-line',
+        'quadtree-box-outline',
+        'destination-route-casing',
+        'destination-route-line',
+      ];
+      for (const layerId of stackOrder) {
+        if (map.getLayer(layerId)) {
+          map.moveLayer(layerId);
+        }
+      }
+    };
+
+    ensureLayersRef.current = ensureZoneAndRouteLayers;
+    map.on('style.load', ensureZoneAndRouteLayers);
+
+    map.on('load', () => {
+      map.resize();
+      ensureZoneAndRouteLayers();
+
+      ensureZoneAndRouteLayers();
 
       map.addSource('gps-accuracy-source', {
         type: 'geojson',
@@ -778,8 +854,58 @@ export function V2XMap({
     return () => cancelAnimationFrame(rafId);
   }, [unwrappedHeading, unwrappedHeadingRef]);
 
+  const buildHazardPenaltyFn = () => {
+    const hazards = nearbyEntities.filter((n) => {
+      if (n.type === 'EMERGENCY') return true;
+      const dist = n.distance ?? Infinity;
+      return dist <= zoneRadiusRef.current;
+    });
+    return (_from: GraphNode, to: GraphNode) => {
+      let penalty = 0;
+      for (const h of hazards) {
+        const d = routeHaversineMeters(to.lat, to.lng, h.lat, h.lng);
+        if (d < 120) penalty += 25;
+        else if (d < 250) penalty += 10;
+      }
+      return penalty;
+    };
+  };
+
+  const applyRouteResult = (result: SafeRouteResult) => {
+    const map = mapRef.current;
+    routeResultRef.current = result;
+    routeCoordsRef.current = result.coordinates;
+    setRouteDistanceMeters(result.totalDistanceMeters);
+    setRouteEtaSeconds(result.totalDurationSeconds);
+    setRouteStats({
+      nodesCount: result.nodes.length,
+      visitedCount: result.visitedCount,
+      hazardsAvoided: result.totalHazardPenalty > 0 ? Math.max(1, Math.round(result.totalHazardPenalty / 10)) : 0,
+      source: result.source,
+    });
+    if (map) {
+      ensureLayersRef.current?.();
+      const src = map.getSource('destination-route-source') as
+        | maplibregl.GeoJSONSource
+        | undefined;
+      if (src) {
+        src.setData({
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: { type: 'LineString', coordinates: result.coordinates },
+            },
+          ],
+        });
+      }
+    }
+  };
+
   const handleSelectDestination = async (dest: DestinationInfo) => {
     setDestination(dest);
+    setRouteToast(null);
     const map = mapRef.current;
     if (!map) return;
 
@@ -797,72 +923,72 @@ export function V2XMap({
       destMarkerRef.current.setLngLat([dest.lng, dest.lat]);
     }
 
-    const setRouteData = (coords: [number, number][], distM: number, etaS: number) => {
-      routeCoordsRef.current = coords;
-      setRouteDistanceMeters(distM);
-      setRouteEtaSeconds(etaS);
-      const src = map.getSource('destination-route-source') as
-        | maplibregl.GeoJSONSource
-        | undefined;
-      if (src) {
-        src.setData({
-          type: 'FeatureCollection',
-          features: [
-            {
-              type: 'Feature',
-              properties: {},
-              geometry: { type: 'LineString', coordinates: coords },
-            },
-          ],
-        });
-      }
-    };
-
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5000);
-      const res = await fetch(
-        `https://router.project-osrm.org/route/v1/driving/${egoLng},${egoLat};${dest.lng},${dest.lat}?overview=full&geometries=geojson`,
-        { signal: controller.signal }
-      );
-      clearTimeout(timeout);
-      if (!res.ok) throw new Error(`OSRM ${res.status}`);
-      const json = await res.json();
-      const route = json?.routes?.[0];
-      if (route?.geometry?.coordinates?.length) {
-        setRouteData(route.geometry.coordinates, route.distance, route.duration);
-        return;
-      }
-      throw new Error('No route geometry');
-    } catch {
-      const fallbackDist = haversineMeters(egoLat, egoLng, dest.lat, dest.lng);
-      const fallbackEta = fallbackDist / Math.max(egoSpeedMsRef.current, 8.3);
-      setRouteData(
-        [
-          [egoLng, egoLat],
-          [dest.lng, dest.lat],
-        ],
-        fallbackDist,
-        fallbackEta
-      );
-    }
+    const result = await computeSafestRoute(
+      egoLat,
+      egoLng,
+      dest.lat,
+      dest.lng,
+      buildHazardPenaltyFn()
+    );
+    applyRouteResult(result);
   };
 
-  const handleShowRoute = () => {
+  const handleShowRoute = async () => {
     const map = mapRef.current;
-    if (!map || !destination) return;
+    if (!map) return;
+    if (!Number.isFinite(egoLat) || !Number.isFinite(egoLng)) {
+      setRouteToast('Waiting for valid GPS location...');
+      return;
+    }
+    if (!destination) {
+      setRouteToast('Select a destination first.');
+      return;
+    }
+    setRouteToast(null);
+
+    if (!routeResultRef.current || routeCoordsRef.current.length < 2) {
+      const result = await computeSafestRoute(
+        egoLat,
+        egoLng,
+        destination.lat,
+        destination.lng,
+        buildHazardPenaltyFn()
+      );
+      applyRouteResult(result);
+    } else {
+      ensureLayersRef.current?.();
+    }
+
+    autoFollowRef.current = false;
     setAutoFollow(false);
+
     const bounds = new maplibregl.LngLatBounds([egoLng, egoLat], [egoLng, egoLat]);
     bounds.extend([destination.lng, destination.lat]);
     routeCoordsRef.current.forEach((c) => bounds.extend(c));
-    map.fitBounds(bounds, { padding: 70, duration: 700 });
+
+    if (!bounds.isEmpty()) {
+      map.resize();
+      const rect = mapContainerRef.current?.getBoundingClientRect();
+      const w = rect?.width ?? 360;
+      const h = rect?.height ?? 360;
+      const safePad = Math.max(20, Math.min(56, Math.floor(Math.min(w, h) * 0.14)));
+      map.fitBounds(bounds, {
+        padding: safePad,
+        bearing: 0,
+        maxZoom: 16,
+        duration: 500,
+      });
+    }
   };
 
   const handleClearDestination = () => {
     setDestination(null);
     setRouteDistanceMeters(null);
     setRouteEtaSeconds(null);
+    setRouteStats(null);
+    setRouteToast(null);
     routeCoordsRef.current = [];
+    routeResultRef.current = null;
     destMarkerRef.current?.remove();
     destMarkerRef.current = null;
     const map = mapRef.current;
@@ -904,12 +1030,18 @@ export function V2XMap({
 
       {/* Unified Floating Overlays Grid */}
       <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3">
+        {routeToast && (
+          <div className="pointer-events-auto self-center rounded-lg bg-amber-500/20 border border-amber-500/40 px-3 py-1.5 text-xs text-amber-200 shadow-lg backdrop-blur-md">
+            {routeToast}
+          </div>
+        )}
         {/* Top Row: Search Bar + Compass HUD */}
         <div className="flex items-start gap-2">
           <DestinationSearch
             destination={destination}
             routeDistanceMeters={routeDistanceMeters}
             routeEtaSeconds={routeEtaSeconds}
+            routeStats={routeStats}
             onSelectDestination={handleSelectDestination}
             onShowRoute={handleShowRoute}
             onClearDestination={handleClearDestination}

@@ -14,10 +14,18 @@ interface NominatimResult {
   lon: string;
 }
 
+export interface RouteStats {
+  nodesCount: number;
+  visitedCount: number;
+  hazardsAvoided: number;
+  source: 'osrm-astar' | 'direct-fallback';
+}
+
 interface DestinationSearchProps {
   destination: DestinationInfo | null;
   routeDistanceMeters: number | null;
   routeEtaSeconds: number | null;
+  routeStats?: RouteStats | null;
   onSelectDestination: (dest: DestinationInfo) => void;
   onShowRoute: () => void;
   onClearDestination: () => void;
@@ -44,6 +52,7 @@ export function DestinationSearch({
   destination,
   routeDistanceMeters,
   routeEtaSeconds,
+  routeStats,
   onSelectDestination,
   onShowRoute,
   onClearDestination,
@@ -169,12 +178,24 @@ export function DestinationSearch({
               {' • '}
               {routeEtaSeconds !== null ? `ETA ${formatEta(routeEtaSeconds)}` : '--'}
             </div>
+            {routeStats && (
+              <div className="text-[10px] font-mono text-emerald-300/90 mt-0.5">
+                {routeStats.source === 'direct-fallback'
+                  ? 'Direct Fallback'
+                  : `${routeStats.nodesCount} Nodes / ${routeStats.visitedCount} Visited / ${routeStats.hazardsAvoided} Hazards Avoided`}
+              </div>
+            )}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={onShowRoute}
-              className="flex items-center gap-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 px-2 py-1 text-[11px] font-semibold text-sky-300 transition-colors"
+              onClick={(e) => {
+                e.stopPropagation();
+                onShowRoute();
+              }}
+              onPointerDown={stopMapEvents}
+              onTouchStart={stopMapEvents}
+              className="pointer-events-auto flex items-center gap-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 px-2 py-1 text-[11px] font-semibold text-sky-300 transition-colors"
               title="Show Route"
             >
               <Navigation className="h-3 w-3" />

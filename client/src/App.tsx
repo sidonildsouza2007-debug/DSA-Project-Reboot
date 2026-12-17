@@ -335,7 +335,7 @@ export default function App() {
                 <Car className="w-6 h-6" />
               </div>
               <div>
-                <h2 className="text-lg font-bold">Vehicle Registration</h2>
+                <h2 className="text-lg font-bold">Vehicle Detection and Accident Prevention</h2>
                 <p className="text-xs text-slate-400">
                   Enter your vehicle details to broadcast live V2X telemetry.
                 </p>
@@ -395,7 +395,7 @@ export default function App() {
             <Radio className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-base font-bold tracking-tight">VANET / V2X Zone Alert System</h1>
+            <h1 className="text-base font-bold tracking-tight">Vehicle Detection and Accident Prevention</h1>
             <p className="text-xs text-slate-400">
               {vehicleNumber ? `${vehicleType} • ${vehicleNumber}` : 'Unregistered Node'}
             </p>
