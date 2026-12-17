@@ -1,8 +1,10 @@
 import { MutableRefObject, useEffect, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Crosshair } from 'lucide-react';
+import { Crosshair, Layers } from 'lucide-react';
 import { AnyNode } from '../types';
+import { computeZoneRadii } from '../utils/zonePhysics';
+import { DestinationInfo, DestinationSearch } from './DestinationSearch';
 
 interface V2XMapProps {
   egoLat: number;
@@ -11,6 +13,7 @@ interface V2XMapProps {
   unwrappedHeading: number;
   unwrappedHeadingRef?: MutableRefObject<number>;
   zoneRadius: number;
+  egoSpeedKmh?: number;
   gpsAccuracy?: number | null;
   vehicleNumber?: string;
   nearbyEntities: AnyNode[];
@@ -56,29 +59,40 @@ function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number)
  * 2. An axis-aligned rectangular Polygon (`shape: 'quadtree-box'`)
  * Returns an empty FeatureCollection when `radiusMeters <= 0`.
  */
-function createZoneGeoJSON(
+function createCircleCoords(
   lng: number,
   lat: number,
   radiusMeters: number,
   steps = 64
+): [number, number][] {
+  const degLng = radiusMeters / (111320 * Math.cos((lat * Math.PI) / 180));
+  const degLat = radiusMeters / 110574;
+  const coords: [number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const theta = (i / steps) * 2 * Math.PI;
+    coords.push([lng + degLng * Math.cos(theta), lat + degLat * Math.sin(theta)]);
+  }
+  return coords;
+}
+
+function createZoneGeoJSON(
+  lng: number,
+  lat: number,
+  greenZoneMax: number,
+  speedMs = 0,
+  steps = 64
 ): GeoJSON.FeatureCollection {
-  if (radiusMeters <= 0) {
+  if (greenZoneMax <= 0) {
     return {
       type: 'FeatureCollection',
       features: [],
     };
   }
 
-  const degLng = radiusMeters / (111320 * Math.cos((lat * Math.PI) / 180));
-  const degLat = radiusMeters / 110574;
+  const { redRadius, yellowRadius, greenRadius } = computeZoneRadii(speedMs, greenZoneMax);
 
-  const circleCoords: [number, number][] = [];
-  for (let i = 0; i <= steps; i++) {
-    const theta = (i / steps) * 2 * Math.PI;
-    const pLat = lat + degLat * Math.sin(theta);
-    const pLng = lng + degLng * Math.cos(theta);
-    circleCoords.push([pLng, pLat]);
-  }
+  const degLng = greenRadius / (111320 * Math.cos((lat * Math.PI) / 180));
+  const degLat = greenRadius / 110574;
 
   const minLng = lng - degLng;
   const maxLng = lng + degLng;
@@ -98,10 +112,26 @@ function createZoneGeoJSON(
     features: [
       {
         type: 'Feature',
-        properties: { shape: 'circle' },
+        properties: { shape: 'circle', zone: 'green' },
         geometry: {
           type: 'Polygon',
-          coordinates: [circleCoords],
+          coordinates: [createCircleCoords(lng, lat, greenRadius, steps)],
+        },
+      },
+      {
+        type: 'Feature',
+        properties: { shape: 'circle', zone: 'yellow' },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [createCircleCoords(lng, lat, yellowRadius, steps)],
+        },
+      },
+      {
+        type: 'Feature',
+        properties: { shape: 'circle', zone: 'red' },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [createCircleCoords(lng, lat, redRadius, steps)],
         },
       },
       {
@@ -227,6 +257,7 @@ export function V2XMap({
   unwrappedHeading,
   unwrappedHeadingRef,
   zoneRadius,
+  egoSpeedKmh = 0,
   gpsAccuracy,
   vehicleNumber,
   nearbyEntities,
@@ -236,10 +267,18 @@ export function V2XMap({
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [autoFollow, setAutoFollow] = useState(true);
   const [mapLoaded, setMapLoaded] = useState(false);
+  const [tileProvider, setTileProvider] = useState<'carto' | 'osm'>('carto');
+  const [tileError, setTileError] = useState(false);
+  const [destination, setDestination] = useState<DestinationInfo | null>(null);
+  const [routeDistanceMeters, setRouteDistanceMeters] = useState<number | null>(null);
+  const [routeEtaSeconds, setRouteEtaSeconds] = useState<number | null>(null);
+  const destMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const routeCoordsRef = useRef<[number, number][]>([]);
   const hasInitialFixRef = useRef(false);
   const autoFollowRef = useRef(true);
   const headingUpRef = useRef(headingUp);
   const zoneRadiusRef = useRef(zoneRadius);
+  const egoSpeedMsRef = useRef(egoSpeedKmh / 3.6);
 
   // Imperative 60fps marker state map (never triggers React re-renders)
   const markersRef = useRef<Map<string, InterpolatedMarkerState>>(new Map());
@@ -271,15 +310,19 @@ export function V2XMap({
     zoneRadiusRef.current = zoneRadius;
   }, [zoneRadius]);
 
-  // Immediately resize zone-source GeoJSON when zoneRadius, ego coordinates, or mapLoaded change
+  useEffect(() => {
+    egoSpeedMsRef.current = egoSpeedKmh / 3.6;
+  }, [egoSpeedKmh]);
+
+  // Immediately resize zone-source GeoJSON when zoneRadius, egoSpeedKmh, ego coordinates, or mapLoaded change
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded) return;
     const zoneSource = map.getSource('zone-source') as maplibregl.GeoJSONSource | undefined;
     if (zoneSource) {
-      zoneSource.setData(createZoneGeoJSON(egoLng, egoLat, zoneRadius));
+      zoneSource.setData(createZoneGeoJSON(egoLng, egoLat, zoneRadius, egoSpeedKmh / 3.6));
     }
-  }, [zoneRadius, egoLat, egoLng, mapLoaded]);
+  }, [zoneRadius, egoSpeedKmh, egoLat, egoLng, mapLoaded]);
 
   // Smoothly adjust map zoom when zoneRadius changes so the circle perimeter remains visible
   useEffect(() => {
@@ -328,73 +371,66 @@ export function V2XMap({
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
 
-    const olaApiKey = import.meta.env.VITE_OLA_MAPS_API_KEY as string | undefined;
-    const mapplsApiKey = import.meta.env.VITE_MAPPLS_API_KEY as string | undefined;
-
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
-      style: olaApiKey
-        ? `https://api.olamaps.io/tiles/vector/v1/styles/default-dark-standard/style.json?api_key=${olaApiKey}`
-        : mapplsApiKey
-        ? {
-            version: 8,
-            sources: {
-              mappls: {
-                type: 'raster',
-                tiles: [
-                  `https://apis.mappls.com/advancedmaps/v1/${mapplsApiKey}/still_map/{z}/{x}/{y}.png`,
-                ],
-                tileSize: 256,
-                attribution: '&copy; Mappls / MapmyIndia',
-              },
-            },
-            layers: [
-              {
-                id: 'mappls-tiles',
-                type: 'raster',
-                source: 'mappls',
-                paint: {
-                  'raster-brightness-max': 0.7,
-                  'raster-saturation': -0.25,
-                  'raster-contrast': 0.15,
-                },
-              },
+      style: {
+        version: 8,
+        sources: {
+          carto: {
+            type: 'raster',
+            tiles: [
+              'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
+              'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
+              'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
             ],
-          }
-        : {
-            version: 8,
-            sources: {
-              osm: {
-                type: 'raster',
-                tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-                tileSize: 256,
-                attribution: '&copy; OpenStreetMap contributors',
-              },
-            },
-            layers: [
-              {
-                id: 'osm-tiles',
-                type: 'raster',
-                source: 'osm',
-                paint: {
-                  'raster-brightness-max': 0.65,
-                  'raster-saturation': -0.35,
-                  'raster-contrast': 0.15,
-                },
-              },
-            ],
+            tileSize: 256,
+            attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
           },
-      transformRequest: (url) => {
-        if (olaApiKey && url.includes('api.olamaps.io') && !url.includes('api_key=')) {
-          const separator = url.includes('?') ? '&' : '?';
-          return { url: `${url}${separator}api_key=${olaApiKey}` };
-        }
-        return { url };
+          osm: {
+            type: 'raster',
+            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+            tileSize: 256,
+            attribution: '&copy; OpenStreetMap contributors',
+          },
+        },
+        layers: [
+          {
+            id: 'carto-tiles',
+            type: 'raster',
+            source: 'carto',
+            layout: {
+              visibility: 'visible',
+            },
+          },
+          {
+            id: 'osm-tiles',
+            type: 'raster',
+            source: 'osm',
+            layout: {
+              visibility: 'none',
+            },
+            paint: {
+              'raster-brightness-max': 0.72,
+              'raster-saturation': -0.3,
+              'raster-contrast': 0.15,
+            },
+          },
+        ],
       },
       center: [egoLng, egoLat],
       zoom: 17,
       bearing: headingUp ? egoHeading : 0,
       pitch: 0,
+    });
+
+    const resizeObserver = new ResizeObserver(() => {
+      map.resize();
+    });
+    resizeObserver.observe(mapContainerRef.current);
+
+    map.on('error', (ev) => {
+      console.warn('[V2XMap] MapLibre tile/render error:', ev?.error || ev);
+      setTileError(true);
     });
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
@@ -406,46 +442,116 @@ export function V2XMap({
     });
 
     map.on('load', () => {
-      map.addSource('zone-source', {
-        type: 'geojson',
-        data: createZoneGeoJSON(egoLng, egoLat, zoneRadiusRef.current),
-      });
+      map.resize();
 
-      map.addLayer({
-        id: 'zone-circle-fill',
-        type: 'fill',
-        source: 'zone-source',
-        filter: ['==', ['get', 'shape'], 'circle'],
-        paint: {
-          'fill-color': '#38bdf8',
-          'fill-opacity': 0.1,
-        },
-      });
+      if (!map.getSource('zone-source')) {
+        map.addSource('zone-source', {
+          type: 'geojson',
+          data: createZoneGeoJSON(egoLng, egoLat, zoneRadiusRef.current, egoSpeedMsRef.current),
+        });
 
-      map.addLayer({
-        id: 'zone-circle-outline',
-        type: 'line',
-        source: 'zone-source',
-        filter: ['==', ['get', 'shape'], 'circle'],
-        paint: {
-          'line-color': '#38bdf8',
-          'line-width': 2,
-          'line-opacity': 0.85,
-        },
-      });
+        map.addLayer({
+          id: 'zone-green-fill',
+          type: 'fill',
+          source: 'zone-source',
+          filter: ['==', ['get', 'zone'], 'green'],
+          paint: {
+            'fill-color': '#22c55e',
+            'fill-opacity': 0.08,
+          },
+        });
 
-      map.addLayer({
-        id: 'quadtree-box-outline',
-        type: 'line',
-        source: 'zone-source',
-        filter: ['==', ['get', 'shape'], 'quadtree-box'],
-        paint: {
-          'line-color': '#64748b',
-          'line-width': 1.5,
-          'line-opacity': 0.8,
-          'line-dasharray': [4, 4],
-        },
-      });
+        map.addLayer({
+          id: 'zone-green-line',
+          type: 'line',
+          source: 'zone-source',
+          filter: ['==', ['get', 'zone'], 'green'],
+          paint: {
+            'line-color': '#22c55e',
+            'line-width': 1.5,
+          },
+        });
+
+        map.addLayer({
+          id: 'zone-yellow-fill',
+          type: 'fill',
+          source: 'zone-source',
+          filter: ['==', ['get', 'zone'], 'yellow'],
+          paint: {
+            'fill-color': '#eab308',
+            'fill-opacity': 0.13,
+          },
+        });
+
+        map.addLayer({
+          id: 'zone-yellow-line',
+          type: 'line',
+          source: 'zone-source',
+          filter: ['==', ['get', 'zone'], 'yellow'],
+          paint: {
+            'line-color': '#facc15',
+            'line-width': 2,
+          },
+        });
+
+        map.addLayer({
+          id: 'zone-red-fill',
+          type: 'fill',
+          source: 'zone-source',
+          filter: ['==', ['get', 'zone'], 'red'],
+          paint: {
+            'fill-color': '#ef4444',
+            'fill-opacity': 0.2,
+          },
+        });
+
+        map.addLayer({
+          id: 'zone-red-line',
+          type: 'line',
+          source: 'zone-source',
+          filter: ['==', ['get', 'zone'], 'red'],
+          paint: {
+            'line-color': '#ef4444',
+            'line-width': 2.5,
+          },
+        });
+
+        map.addLayer({
+          id: 'quadtree-box-outline',
+          type: 'line',
+          source: 'zone-source',
+          filter: ['==', ['get', 'shape'], 'quadtree-box'],
+          paint: {
+            'line-color': '#94a3b8',
+            'line-width': 1.2,
+            'line-opacity': 0.6,
+            'line-dasharray': [4, 4],
+          },
+        });
+      }
+
+      if (!map.getSource('destination-route-source')) {
+        map.addSource('destination-route-source', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: [] },
+        });
+
+        map.addLayer({
+          id: 'destination-route-line',
+          type: 'line',
+          source: 'destination-route-source',
+          layout: {
+            'line-join': 'round',
+            'line-cap': 'round',
+          },
+          paint: {
+            'line-color': '#38bdf8',
+            'line-width': 4,
+            'line-opacity': 0.85,
+            'line-dasharray': [2, 1.5],
+          },
+        });
+      }
 
       map.addSource('gps-accuracy-source', {
         type: 'geojson',
@@ -488,6 +594,9 @@ export function V2XMap({
     mapRef.current = map;
 
     return () => {
+      resizeObserver.disconnect();
+      destMarkerRef.current?.remove();
+      destMarkerRef.current = null;
       markersRef.current.forEach((m) => m.marker.remove());
       markersRef.current.clear();
       egoMarker.remove();
@@ -495,6 +604,24 @@ export function V2XMap({
       mapRef.current = null;
     };
   }, []);
+
+  // Toggle between CartoDB Dark Matter and OpenStreetMap standard tiles
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    if (map.getLayer('carto-tiles') && map.getLayer('osm-tiles')) {
+      map.setLayoutProperty(
+        'carto-tiles',
+        'visibility',
+        tileProvider === 'carto' ? 'visible' : 'none'
+      );
+      map.setLayoutProperty(
+        'osm-tiles',
+        'visibility',
+        tileProvider === 'osm' ? 'visible' : 'none'
+      );
+    }
+  }, [tileProvider, mapLoaded]);
 
   // Sync nearbyEntities targets into imperative markersRef without React re-renders
   useEffect(() => {
@@ -613,7 +740,12 @@ export function V2XMap({
         const zoneSource = map.getSource('zone-source') as maplibregl.GeoJSONSource | undefined;
         if (zoneSource) {
           zoneSource.setData(
-            createZoneGeoJSON(ego.currentLng, ego.currentLat, zoneRadiusRef.current)
+            createZoneGeoJSON(
+              ego.currentLng,
+              ego.currentLat,
+              zoneRadiusRef.current,
+              egoSpeedMsRef.current
+            )
           );
         }
 
@@ -646,6 +778,102 @@ export function V2XMap({
     return () => cancelAnimationFrame(rafId);
   }, [unwrappedHeading, unwrappedHeadingRef]);
 
+  const handleSelectDestination = async (dest: DestinationInfo) => {
+    setDestination(dest);
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!destMarkerRef.current) {
+      const el = document.createElement('div');
+      el.innerHTML = `<svg width="28" height="36" viewBox="0 0 28 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M14 0C6.268 0 0 6.268 0 14C0 24.5 14 36 14 36C14 36 28 24.5 28 14C28 6.268 21.732 0 14 0Z" fill="#0ea5e9"/>
+        <circle cx="14" cy="14" r="6" fill="#0f172a"/>
+        <circle cx="14" cy="14" r="3" fill="#38bdf8"/>
+      </svg>`;
+      destMarkerRef.current = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+        .setLngLat([dest.lng, dest.lat])
+        .addTo(map);
+    } else {
+      destMarkerRef.current.setLngLat([dest.lng, dest.lat]);
+    }
+
+    const setRouteData = (coords: [number, number][], distM: number, etaS: number) => {
+      routeCoordsRef.current = coords;
+      setRouteDistanceMeters(distM);
+      setRouteEtaSeconds(etaS);
+      const src = map.getSource('destination-route-source') as
+        | maplibregl.GeoJSONSource
+        | undefined;
+      if (src) {
+        src.setData({
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: { type: 'LineString', coordinates: coords },
+            },
+          ],
+        });
+      }
+    };
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(
+        `https://router.project-osrm.org/route/v1/driving/${egoLng},${egoLat};${dest.lng},${dest.lat}?overview=full&geometries=geojson`,
+        { signal: controller.signal }
+      );
+      clearTimeout(timeout);
+      if (!res.ok) throw new Error(`OSRM ${res.status}`);
+      const json = await res.json();
+      const route = json?.routes?.[0];
+      if (route?.geometry?.coordinates?.length) {
+        setRouteData(route.geometry.coordinates, route.distance, route.duration);
+        return;
+      }
+      throw new Error('No route geometry');
+    } catch {
+      const fallbackDist = haversineMeters(egoLat, egoLng, dest.lat, dest.lng);
+      const fallbackEta = fallbackDist / Math.max(egoSpeedMsRef.current, 8.3);
+      setRouteData(
+        [
+          [egoLng, egoLat],
+          [dest.lng, dest.lat],
+        ],
+        fallbackDist,
+        fallbackEta
+      );
+    }
+  };
+
+  const handleShowRoute = () => {
+    const map = mapRef.current;
+    if (!map || !destination) return;
+    setAutoFollow(false);
+    const bounds = new maplibregl.LngLatBounds([egoLng, egoLat], [egoLng, egoLat]);
+    bounds.extend([destination.lng, destination.lat]);
+    routeCoordsRef.current.forEach((c) => bounds.extend(c));
+    map.fitBounds(bounds, { padding: 70, duration: 700 });
+  };
+
+  const handleClearDestination = () => {
+    setDestination(null);
+    setRouteDistanceMeters(null);
+    setRouteEtaSeconds(null);
+    routeCoordsRef.current = [];
+    destMarkerRef.current?.remove();
+    destMarkerRef.current = null;
+    const map = mapRef.current;
+    const src = map?.getSource('destination-route-source') as
+      | maplibregl.GeoJSONSource
+      | undefined;
+    if (src) {
+      src.setData({ type: 'FeatureCollection', features: [] });
+    }
+  };
+
   const handleLocateMe = () => {
     setAutoFollow(true);
     if (mapRef.current) {
@@ -658,9 +886,59 @@ export function V2XMap({
     }
   };
 
+  const { redRadius, yellowRadius, greenRadius } = computeZoneRadii(
+    egoSpeedKmh / 3.6,
+    zoneRadius
+  );
+
   return (
-    <div className="relative h-full w-full">
-      <div ref={mapContainerRef} className="h-full w-full rounded-xl overflow-hidden bg-slate-950" />
+    <div
+      className="relative w-full h-full overflow-hidden rounded-xl bg-slate-950"
+      style={{ minHeight: '100dvh' }}
+    >
+      <div
+        ref={mapContainerRef}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          minHeight: '100dvh',
+        }}
+      />
+
+      <DestinationSearch
+        destination={destination}
+        routeDistanceMeters={routeDistanceMeters}
+        routeEtaSeconds={routeEtaSeconds}
+        onSelectDestination={handleSelectDestination}
+        onShowRoute={handleShowRoute}
+        onClearDestination={handleClearDestination}
+      />
+
+      {/* Compact Zone Legend Pill */}
+      <div className="absolute bottom-5 left-4 z-10 flex items-center gap-2 rounded-full bg-slate-900/90 border border-slate-700/80 px-3 py-1.5 text-[11px] font-mono text-slate-200 shadow-lg backdrop-blur-sm">
+        <span className="text-red-400 font-semibold">RED: {Math.round(redRadius)}m</span>
+        <span className="text-slate-500">•</span>
+        <span className="text-yellow-400 font-semibold">YEL: {Math.round(yellowRadius)}m</span>
+        <span className="text-slate-500">•</span>
+        <span className="text-emerald-400 font-semibold">GRN: {Math.round(greenRadius)}m</span>
+      </div>
+
+      {/* Tile Provider / OSM Fallback Toggle */}
+      <button
+        type="button"
+        onClick={() => setTileProvider((prev) => (prev === 'carto' ? 'osm' : 'carto'))}
+        title={tileError ? 'Tile error detected — switch to OpenStreetMap fallback' : 'Switch map tiles'}
+        className={`absolute bottom-14 left-4 z-10 flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium shadow-lg border transition-colors ${
+          tileError
+            ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 hover:bg-amber-500/30'
+            : 'bg-slate-900/90 text-slate-300 border-slate-700 hover:bg-slate-800'
+        }`}
+      >
+        <Layers className="h-3.5 w-3.5" />
+        <span>{tileProvider === 'carto' ? 'Carto Dark' : 'OSM Tiles'}</span>
+      </button>
       <button
         type="button"
         onClick={handleLocateMe}

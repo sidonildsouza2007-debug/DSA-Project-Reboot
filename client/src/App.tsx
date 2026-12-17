@@ -14,6 +14,7 @@ import {
 import { V2XMap } from './components/V2XMap';
 import { AnyNode, RelativeDirection, VehicleTypeOption, ZoneAlert } from './types';
 import { speakTopAlert } from './utils/speechAlert';
+import { evaluateNodeZone, ZoneLevel } from './utils/zonePhysics';
 import { useAccurateHeading } from './hooks/useAccurateHeading';
 
 const SERVER_URL = import.meta.env.VITE_SERVER_URL || 'http://localhost:3001';
@@ -75,6 +76,9 @@ export default function App() {
   // Zone data from server
   const [nearbyEntities, setNearbyEntities] = useState<AnyNode[]>([]);
   const [alerts, setAlerts] = useState<ZoneAlert[]>([]);
+  const lastAlertStateRef = useRef<Map<string, { distance: number; level: ZoneLevel }>>(
+    new Map()
+  );
   const [totalNodes, setTotalNodes] = useState(0);
 
   const isMovingRef = useRef(false);
@@ -118,12 +122,95 @@ export default function App() {
     };
   }, []);
 
+  // Speed-aware voice alert trigger (integrated with 150m rule & zone escalation)
+  useEffect(() => {
+    if (egoLat === null || egoLng === null) return;
+
+    const lastMap = lastAlertStateRef.current;
+    const activeIds = new Set<string>();
+    const rank: Record<ZoneLevel, number> = { GREEN: 0, YELLOW: 1, RED: 2 };
+
+    for (const node of nearbyEntities) {
+      const dist = node.distance ?? Infinity;
+      if (dist > zoneRadius) continue;
+      activeIds.add(node.id);
+
+      const { zoneLevel, closingSpeedKmh, tCPA } = evaluateNodeZone(
+        node,
+        egoLat,
+        egoLng,
+        egoSpeedKmh,
+        egoHeading,
+        zoneRadius
+      );
+
+      const prev = lastMap.get(node.id);
+      const isEmergencyGreen = node.type === 'EMERGENCY' && zoneLevel === 'GREEN';
+      const isThreat = zoneLevel === 'RED' || zoneLevel === 'YELLOW' || isEmergencyGreen;
+
+      if (!isThreat) continue;
+
+      const isFirstEntry = !prev;
+      const isEscalation = prev !== undefined && rank[zoneLevel] > rank[prev.level];
+      const closed150m =
+        prev !== undefined &&
+        (zoneLevel === 'RED' || zoneLevel === 'YELLOW') &&
+        prev.distance - dist >= 150;
+
+      if (isFirstEntry || isEscalation || closed150m) {
+        lastMap.set(node.id, { distance: dist, level: zoneLevel });
+
+        if (!muted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          const vehicleLabel =
+            node.type === 'VEHICLE'
+              ? `${node.vehicleType || 'Vehicle'} ${node.vehicleNumber}`
+              : node.type === 'EMERGENCY'
+              ? `${node.vehicleType || node.emergencyType} ${node.vehicleNumber}`
+              : node.type === 'TRAFFIC_SIGNAL'
+              ? `Traffic Signal`
+              : node.signType.replace(/_/g, ' ');
+          const dir = (node.relativeDirection || 'FRONT').toLowerCase();
+          const etaText = tCPA !== null ? `${tCPA}` : 'a few';
+
+          let text = '';
+          if (zoneLevel === 'RED') {
+            text = `Critical danger! ${vehicleLabel} closing fast from your ${dir} at ${closingSpeedKmh} kilometers per hour, ${Math.round(
+              dist
+            )} meters away, impact in ${etaText} seconds.`;
+          } else if (zoneLevel === 'YELLOW') {
+            text = `Caution: ${vehicleLabel} approaching from your ${dir}, ${Math.round(
+              dist
+            )} meters away, arriving in ${etaText} seconds.`;
+          } else {
+            text = `Emergency vehicle ${vehicleLabel} detected in your green zone, ${Math.round(
+              dist
+            )} meters away.`;
+          }
+
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(text);
+          utterance.rate = 1.05;
+          utterance.pitch = zoneLevel === 'RED' ? 1.15 : 1.0;
+          window.speechSynthesis.speak(utterance);
+        }
+        break;
+      }
+    }
+
+    // Delete nodes that exited greenRadius
+    for (const id of Array.from(lastMap.keys())) {
+      if (!activeIds.has(id)) {
+        lastMap.delete(id);
+      }
+    }
+  }, [nearbyEntities, egoLat, egoLng, egoSpeedKmh, egoHeading, zoneRadius, muted]);
+
   // Speak highest-priority alert when alerts update
   useEffect(() => {
-    if (alerts.length > 0) {
+    if (alerts.length > 0 && nearbyEntities.length === 0) {
       speakTopAlert(alerts, muted);
     }
-  }, [alerts, muted]);
+  }, [alerts, muted, nearbyEntities.length]);
 
   // Live GPS: navigator.geolocation.watchPosition
   useEffect(() => {
@@ -388,6 +475,7 @@ export default function App() {
                 unwrappedHeading={unwrappedHeading}
                 unwrappedHeadingRef={unwrappedHeadingRef}
                 zoneRadius={zoneRadius}
+                egoSpeedKmh={egoSpeedKmh}
                 gpsAccuracy={gpsAccuracy}
                 vehicleNumber={vehicleNumber}
                 nearbyEntities={nearbyEntities}
@@ -495,43 +583,69 @@ export default function App() {
                   No live nodes detected within {zoneRadius}m.
                 </p>
               ) : (
-                nearbyEntities.map((node) => (
-                  <div
-                    key={node.id}
-                    className="bg-slate-950 border border-slate-800 rounded-lg p-2.5 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-semibold text-slate-200">
-                          {node.type === 'VEHICLE' &&
-                            `${node.vehicleType || 'Car'} • ${node.vehicleNumber}`}
-                          {node.type === 'EMERGENCY' &&
-                            `${node.vehicleType || node.emergencyType} • ${node.vehicleNumber}`}
-                          {node.type === 'TRAFFIC_SIGNAL' &&
-                            `Signal: ${node.state} (${node.remainingSeconds}s)`}
-                          {node.type === 'TRAFFIC_SIGN' && node.signType.replace(/_/g, ' ')}
-                        </span>
-                        {node.relativeDirection && (
+                nearbyEntities.map((node) => {
+                  const evalResult =
+                    egoLat !== null && egoLng !== null
+                      ? evaluateNodeZone(
+                          node,
+                          egoLat,
+                          egoLng,
+                          egoSpeedKmh,
+                          egoHeading,
+                          zoneRadius
+                        )
+                      : null;
+                  const level = evalResult?.zoneLevel ?? 'GREEN';
+                  const zoneBadgeClass =
+                    level === 'RED'
+                      ? 'bg-red-500/20 text-red-300 border-red-500/40'
+                      : level === 'YELLOW'
+                      ? 'bg-yellow-500/20 text-yellow-300 border-yellow-500/40'
+                      : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+
+                  return (
+                    <div
+                      key={node.id}
+                      className="bg-slate-950 border border-slate-800 rounded-lg p-2.5 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span
-                            className={`px-1.5 py-0.5 text-[10px] font-bold rounded border ${
-                              DIR_BADGE_STYLES[node.relativeDirection]
-                            }`}
+                            className={`px-1.5 py-0.5 text-[10px] font-bold rounded border ${zoneBadgeClass}`}
                           >
-                            {node.relativeDirection}
+                            {level}
                           </span>
-                        )}
+                          <span className="font-semibold text-slate-200">
+                            {node.type === 'VEHICLE' &&
+                              `${node.vehicleType || 'Car'} • ${node.vehicleNumber}`}
+                            {node.type === 'EMERGENCY' &&
+                              `${node.vehicleType || node.emergencyType} • ${node.vehicleNumber}`}
+                            {node.type === 'TRAFFIC_SIGNAL' &&
+                              `Signal: ${node.state} (${node.remainingSeconds}s)`}
+                            {node.type === 'TRAFFIC_SIGN' && node.signType.replace(/_/g, ' ')}
+                          </span>
+                          {node.relativeDirection && (
+                            <span
+                              className={`px-1.5 py-0.5 text-[10px] font-bold rounded border ${
+                                DIR_BADGE_STYLES[node.relativeDirection]
+                              }`}
+                            >
+                              {node.relativeDirection}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-slate-400 font-mono">
+                          {node.distance}m • {node.bearing}°
+                        </div>
                       </div>
-                      <div className="text-slate-400 font-mono">
-                        {node.distance}m • {node.bearing}°
-                      </div>
+                      {node.timeToReach !== null && node.timeToReach !== undefined && (
+                        <span className="px-2 py-1 rounded bg-amber-500/15 text-amber-300 font-mono font-bold shrink-0">
+                          {node.timeToReach}s
+                        </span>
+                      )}
                     </div>
-                    {node.timeToReach !== null && node.timeToReach !== undefined && (
-                      <span className="px-2 py-1 rounded bg-amber-500/15 text-amber-300 font-mono font-bold shrink-0">
-                        {node.timeToReach}s
-                      </span>
-                    )}
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
