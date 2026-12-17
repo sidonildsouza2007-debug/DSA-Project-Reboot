@@ -298,6 +298,7 @@ export function V2XMap({
   const routeResultRef = useRef<SafeRouteResult | null>(null);
   const ensureLayersRef = useRef<(() => void) | null>(null);
   const warnedZoneMissingRef = useRef(false);
+  const styleReadyRef = useRef(false);
   const hasInitialFixRef = useRef(false);
   const autoFollowRef = useRef(true);
   const headingUpRef = useRef(headingUp);
@@ -465,7 +466,7 @@ export function V2XMap({
     });
 
     const ensureZoneAndRouteLayers = () => {
-      if (!map.isStyleLoaded()) return;
+      if (!styleReadyRef.current) return;
 
       if (!map.getSource('zone-source')) {
         map.addSource('zone-source', {
@@ -639,9 +640,36 @@ export function V2XMap({
     };
 
     ensureLayersRef.current = ensureZoneAndRouteLayers;
-    map.on('style.load', ensureZoneAndRouteLayers);
+    map.on('style.load', () => {
+      styleReadyRef.current = true;
+      ensureZoneAndRouteLayers();
+    });
+
+    map.once('idle', () => {
+      styleReadyRef.current = true;
+      ensureZoneAndRouteLayers();
+      const safeSpeedMs = Number.isFinite(egoSpeedMsRef.current) ? egoSpeedMsRef.current : 0;
+      const zSrc = map.getSource('zone-source') as maplibregl.GeoJSONSource | undefined;
+      if (zSrc) {
+        zSrc.setData(createZoneGeoJSON(egoLng, egoLat, zoneRadiusRef.current, safeSpeedMs));
+      }
+      const rSrc = map.getSource('destination-route-source') as maplibregl.GeoJSONSource | undefined;
+      if (rSrc && routeCoordsRef.current.length >= 2) {
+        rSrc.setData({
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: { type: 'LineString', coordinates: routeCoordsRef.current },
+            },
+          ],
+        });
+      }
+    });
 
     map.on('load', () => {
+      styleReadyRef.current = true;
       map.resize();
       ensureZoneAndRouteLayers();
 

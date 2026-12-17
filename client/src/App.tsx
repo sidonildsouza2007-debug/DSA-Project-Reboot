@@ -9,12 +9,18 @@ import {
   Radio,
   ShieldAlert,
   Volume2,
-  VolumeX,
 } from 'lucide-react';
 import { V2XMap } from './components/V2XMap';
+import { AppNavbar, AppTab, NodeMode } from './components/AppNavbar';
 import { AnyNode, RelativeDirection, VehicleTypeOption, ZoneAlert } from './types';
 import { speakTopAlert } from './utils/speechAlert';
 import { computeZoneRadii, evaluateNodeZone, ZoneLevel } from './utils/zonePhysics';
+import {
+  ApproachLaneQueue,
+  SignalPhase,
+  SignalPhaseRing,
+} from './dsa/signalApproachEngine';
+import { hardReloadApp } from './utils/hardReload';
 import { useAccurateHeading } from './hooks/useAccurateHeading';
 
 const SERVER_URL = import.meta.env.VITE_SERVER_URL || 'http://localhost:3001';
@@ -316,6 +322,55 @@ export default function App() {
       : null;
 
   const [drawerCollapsed, setDrawerCollapsed] = useState(false);
+  const [activeTab, setActiveTab] = useState<AppTab>('map');
+  const [nodeRole, setNodeRole] = useState<'VEHICLE' | 'SIGNAL' | 'SIGN'>('VEHICLE');
+  const [redSec, setRedSec] = useState(15);
+  const [greenSec, setGreenSec] = useState(15);
+  const [yellowSec, setYellowSec] = useState(4);
+  const phaseRingRef = useRef(new SignalPhaseRing(15, 15, 4));
+  const [signalPhase, setSignalPhase] = useState<SignalPhase>('RED');
+  const [signalRemaining, setSignalRemaining] = useState(15);
+  const [facingAngle, setFacingAngle] = useState(0);
+  const [coneWidth, setConeWidth] = useState(60);
+  const [triggerRadius, setTriggerRadius] = useState(250);
+  const [signType, setSignType] = useState('STOP');
+
+  useEffect(() => {
+    phaseRingRef.current.updateDurations(redSec, greenSec, yellowSec);
+  }, [redSec, greenSec, yellowSec]);
+
+  useEffect(() => {
+    if (nodeRole !== 'SIGNAL') return;
+    const timer = setInterval(() => {
+      const next = phaseRingRef.current.tick(1);
+      setSignalPhase(next.phase);
+      setSignalRemaining(next.remainingSeconds);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [nodeRole]);
+
+  const currentNodeMode: NodeMode =
+    nodeRole === 'SIGNAL'
+      ? 'SIGNAL'
+      : nodeRole === 'SIGN'
+      ? 'SIGN'
+      : vehicleType === 'Ambulance' ||
+        vehicleType === 'Fire Truck' ||
+        vehicleType === 'Police'
+      ? 'EMERGENCY'
+      : 'VEHICLE';
+
+  const approachQueue =
+    egoLat !== null && egoLng !== null && (nodeRole === 'SIGNAL' || nodeRole === 'SIGN')
+      ? ApproachLaneQueue.buildFromNodes(
+          egoLat,
+          egoLng,
+          facingAngle,
+          triggerRadius,
+          nearbyEntities
+        ).toArray()
+      : [];
+
   const zoneRadii = computeZoneRadii(egoSpeedKmh / 3.6, zoneRadius);
   const stopDrawerPropagation = (e: React.SyntheticEvent) => {
     e.stopPropagation();
@@ -445,7 +500,7 @@ export default function App() {
                 : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
             }`}
           >
-            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            {muted ? <Volume2 className="w-4 h-4 opacity-50" /> : <Volume2 className="w-4 h-4" />}
             {muted ? 'Muted' : 'Voice On'}
           </button>
         </div>
@@ -542,6 +597,192 @@ export default function App() {
 
         {!drawerCollapsed && (
           <div className="max-h-[38dvh] overflow-y-auto overscroll-contain touch-pan-y p-3 grid grid-cols-1 lg:grid-cols-12 gap-3">
+          {activeTab === 'signal' && (
+            <div className="lg:col-span-12 bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-slate-200">
+                  Signal / Sign RSU Node Configuration
+                </h2>
+                <div className="flex gap-1.5">
+                  {(['VEHICLE', 'SIGNAL', 'SIGN'] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setNodeRole(r)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${
+                        nodeRole === r
+                          ? 'bg-sky-500 text-slate-950 border-sky-400'
+                          : 'bg-slate-900 text-slate-300 border-slate-700'
+                      }`}
+                    >
+                      {r === 'VEHICLE' ? 'Vehicle / Emergency' : r === 'SIGNAL' ? 'Traffic Signal' : 'Traffic Sign'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {nodeRole === 'SIGNAL' && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="flex items-center gap-4 bg-slate-900 border border-slate-800 rounded-xl p-3">
+                    <div className="flex flex-col gap-1.5 bg-slate-950 p-2 rounded-xl border border-slate-800">
+                      <span className={`w-5 h-5 rounded-full ${signalPhase === 'RED' ? 'bg-red-500 shadow-[0_0_12px_#ef4444]' : 'bg-slate-800'}`} />
+                      <span className={`w-5 h-5 rounded-full ${signalPhase === 'YELLOW' ? 'bg-yellow-400 shadow-[0_0_12px_#facc15]' : 'bg-slate-800'}`} />
+                      <span className={`w-5 h-5 rounded-full ${signalPhase === 'GREEN' ? 'bg-emerald-500 shadow-[0_0_12px_#22c55e]' : 'bg-slate-800'}`} />
+                    </div>
+                    <div className="space-y-1.5 flex-1">
+                      <div className="text-sm font-bold font-mono text-slate-100">
+                        {signalPhase} • {signalRemaining}s
+                      </div>
+                      <div className="flex gap-1.5">
+                        {(['RED', 'YELLOW', 'GREEN'] as const).map((p) => (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => {
+                              phaseRingRef.current.setPhase(p);
+                              setSignalPhase(p);
+                              setSignalRemaining(phaseRingRef.current.getRemainingSeconds());
+                            }}
+                            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 border border-slate-700"
+                          >
+                            {p}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                        <label className="text-slate-400">
+                          R(s)
+                          <input type="number" min={3} max={120} value={redSec} onChange={(e) => setRedSec(Number(e.target.value))} className="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-slate-200" />
+                        </label>
+                        <label className="text-slate-400">
+                          G(s)
+                          <input type="number" min={3} max={120} value={greenSec} onChange={(e) => setGreenSec(Number(e.target.value))} className="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-slate-200" />
+                        </label>
+                        <label className="text-slate-400">
+                          Y(s)
+                          <input type="number" min={2} max={30} value={yellowSec} onChange={(e) => setYellowSec(Number(e.target.value))} className="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-slate-200" />
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {nodeRole === 'SIGN' && (
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
+                  <label className="block text-xs text-slate-400 mb-1">Sign Type</label>
+                  <select
+                    value={signType}
+                    onChange={(e) => setSignType(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200"
+                  >
+                    {['STOP', 'SCHOOL_ZONE', 'SPEED_LIMIT_40', 'SHARP_TURN', 'PEDESTRIAN_CROSSING'].map((s) => (
+                      <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {(nodeRole === 'SIGNAL' || nodeRole === 'SIGN') && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                  <div>
+                    <div className="flex justify-between mb-1">
+                      <span className="text-slate-400">Facing Angle: {facingAngle}°</span>
+                      <button
+                        type="button"
+                        onClick={() => setFacingAngle(Math.round(egoHeading))}
+                        className="text-sky-400 hover:underline font-semibold"
+                      >
+                        Use Current Compass
+                      </button>
+                    </div>
+                    <input type="range" min={0} max={359} value={facingAngle} onChange={(e) => setFacingAngle(Number(e.target.value))} className="w-full accent-sky-500" />
+                  </div>
+                  <div>
+                    <div className="flex justify-between mb-1">
+                      <span className="text-slate-400">Cone Width: ±{coneWidth}°</span>
+                    </div>
+                    <input type="range" min={15} max={120} value={coneWidth} onChange={(e) => setConeWidth(Number(e.target.value))} className="w-full accent-sky-500" />
+                  </div>
+                  <div>
+                    <div className="flex justify-between mb-1">
+                      <span className="text-slate-400">Trigger Radius: {triggerRadius}m</span>
+                    </div>
+                    <input type="range" min={50} max={600} step={10} value={triggerRadius} onChange={(e) => setTriggerRadius(Number(e.target.value))} className="w-full accent-sky-500" />
+                  </div>
+                </div>
+              )}
+
+              {(nodeRole === 'SIGNAL' || nodeRole === 'SIGN') && (
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
+                  <div className="text-xs font-bold text-slate-200 mb-2">
+                    ApproachLaneQueue ({approachQueue.length} approaching)
+                  </div>
+                  {approachQueue.length === 0 ? (
+                    <p className="text-xs text-slate-500">No vehicles in approach corridor.</p>
+                  ) : (
+                    <div className="space-y-1.5 text-xs">
+                      {approachQueue.map((v) => (
+                        <div key={v.id} className="flex items-center justify-between bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-800">
+                          <span className="text-slate-200 font-semibold">{v.vehicleType} • {v.vehicleNumber}</span>
+                          <span className="font-mono text-slate-400">{v.speedKmh} km/h • {v.distanceMeters}m • {v.etaSeconds ?? '--'}s</span>
+                          {v.violationRisk && (
+                            <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/40 text-[10px] font-bold">
+                              VIOLATION RISK
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'settings' && (
+            <div className="lg:col-span-12 bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3 text-xs">
+              <h2 className="text-sm font-bold text-slate-200">Settings &amp; Calibration</h2>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={openEditModal} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold">
+                  <Edit3 className="w-3.5 h-3.5" /> Edit Vehicle Number / Type
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                      window.speechSynthesis.cancel();
+                      window.speechSynthesis.speak(new SpeechSynthesisUtterance('Vehicle Detection and Accident Prevention voice test.'));
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 font-semibold"
+                >
+                  <Volume2 className="w-3.5 h-3.5" /> Test Voice
+                </button>
+                <button type="button" onClick={() => hardReloadApp(true)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/40 font-semibold">
+                  Reset Data &amp; Reload
+                </button>
+              </div>
+              <div>
+                <div className="flex justify-between mb-1">
+                  <span className="text-slate-400">Compass Calibration Offset</span>
+                  <span className="font-mono text-sky-400">{compassOffset}°</span>
+                </div>
+                <input type="range" min={-180} max={180} value={compassOffset} onChange={(e) => setCompassOffset(Number(e.target.value))} className="w-full accent-sky-500" />
+              </div>
+            </div>
+          )}
+
+          {/* Diagnostic Status Pill in Zones & Alerts */}
+          <div className="lg:col-span-12 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-300 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Layer: {egoLat !== null && egoLng !== null ? 'READY' : 'WAITING'} • Features: 4 • R:{Math.round(zoneRadii.redRadius)}m / Y:{Math.round(zoneRadii.yellowRadius)}m / G:{Math.round(zoneRadii.greenRadius)}m
+            </span>
+            <span className="text-slate-400">
+              GPS: {egoLat !== null && egoLng !== null ? `${egoLat.toFixed(5)}, ${egoLng.toFixed(5)}` : 'Acquiring...'}
+            </span>
+          </div>
+
           {/* Ego Telemetry & Zone Radius */}
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
             <h2 className="text-sm font-bold text-slate-200 flex items-center gap-2">
