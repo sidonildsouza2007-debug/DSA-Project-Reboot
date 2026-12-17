@@ -298,6 +298,22 @@ export default function App() {
   };
 
   const topAlert = alerts[0] ?? null;
+  const activeZoneLevel: ZoneLevel | null =
+    egoLat !== null && egoLng !== null && nearbyEntities.length > 0
+      ? nearbyEntities.reduce<ZoneLevel | null>((highest, node) => {
+          const { zoneLevel } = evaluateNodeZone(
+            node,
+            egoLat,
+            egoLng,
+            egoSpeedKmh,
+            egoHeading,
+            zoneRadius
+          );
+          if (zoneLevel === 'RED' || highest === 'RED') return 'RED';
+          if (zoneLevel === 'YELLOW' || highest === 'YELLOW') return 'YELLOW';
+          return 'GREEN';
+        }, null)
+      : null;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
@@ -480,6 +496,8 @@ export default function App() {
                 vehicleNumber={vehicleNumber}
                 nearbyEntities={nearbyEntities}
                 headingUp={headingUp}
+                onToggleHeadingUp={() => setHeadingUp((prev) => !prev)}
+                activeZoneLevel={activeZoneLevel}
               />
             ) : (
               <div className="w-full h-full min-h-[420px] rounded-xl border border-slate-800 bg-slate-900 flex items-center justify-center text-sm text-slate-400">

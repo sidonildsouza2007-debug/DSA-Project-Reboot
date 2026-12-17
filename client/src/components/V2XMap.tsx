@@ -1,10 +1,11 @@
 import { MutableRefObject, useEffect, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Crosshair, Layers } from 'lucide-react';
+import { Crosshair } from 'lucide-react';
 import { AnyNode } from '../types';
-import { computeZoneRadii } from '../utils/zonePhysics';
+import { computeZoneRadii, ZoneLevel } from '../utils/zonePhysics';
 import { DestinationInfo, DestinationSearch } from './DestinationSearch';
+import { MapHudOverlays } from './MapHudOverlays';
 
 interface V2XMapProps {
   egoLat: number;
@@ -18,6 +19,8 @@ interface V2XMapProps {
   vehicleNumber?: string;
   nearbyEntities: AnyNode[];
   headingUp: boolean;
+  onToggleHeadingUp?: () => void;
+  activeZoneLevel?: ZoneLevel | null;
 }
 
 interface InterpolatedMarkerState {
@@ -63,13 +66,15 @@ function createCircleCoords(
   lng: number,
   lat: number,
   radiusMeters: number,
-  steps = 64
+  steps = 64,
+  reverse = false
 ): [number, number][] {
   const degLng = radiusMeters / (111320 * Math.cos((lat * Math.PI) / 180));
   const degLat = radiusMeters / 110574;
   const coords: [number, number][] = [];
   for (let i = 0; i <= steps; i++) {
-    const theta = (i / steps) * 2 * Math.PI;
+    const idx = reverse ? steps - i : i;
+    const theta = (idx / steps) * 2 * Math.PI;
     coords.push([lng + degLng * Math.cos(theta), lat + degLat * Math.sin(theta)]);
   }
   return coords;
@@ -112,31 +117,37 @@ function createZoneGeoJSON(
     features: [
       {
         type: 'Feature',
-        properties: { shape: 'circle', zone: 'green' },
+        properties: { zone: 'GREEN' },
         geometry: {
           type: 'Polygon',
-          coordinates: [createCircleCoords(lng, lat, greenRadius, steps)],
+          coordinates: [
+            createCircleCoords(lng, lat, greenRadius, steps, false),
+            createCircleCoords(lng, lat, yellowRadius, steps, true),
+          ],
         },
       },
       {
         type: 'Feature',
-        properties: { shape: 'circle', zone: 'yellow' },
+        properties: { zone: 'YELLOW' },
         geometry: {
           type: 'Polygon',
-          coordinates: [createCircleCoords(lng, lat, yellowRadius, steps)],
+          coordinates: [
+            createCircleCoords(lng, lat, yellowRadius, steps, false),
+            createCircleCoords(lng, lat, redRadius, steps, true),
+          ],
         },
       },
       {
         type: 'Feature',
-        properties: { shape: 'circle', zone: 'red' },
+        properties: { zone: 'RED' },
         geometry: {
           type: 'Polygon',
-          coordinates: [createCircleCoords(lng, lat, redRadius, steps)],
+          coordinates: [createCircleCoords(lng, lat, redRadius, steps, false)],
         },
       },
       {
         type: 'Feature',
-        properties: { shape: 'quadtree-box' },
+        properties: { zone: 'QUADTREE' },
         geometry: {
           type: 'Polygon',
           coordinates: [boxCoords],
@@ -262,13 +273,13 @@ export function V2XMap({
   vehicleNumber,
   nearbyEntities,
   headingUp,
+  onToggleHeadingUp,
+  activeZoneLevel,
 }: V2XMapProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [autoFollow, setAutoFollow] = useState(true);
   const [mapLoaded, setMapLoaded] = useState(false);
-  const [tileProvider, setTileProvider] = useState<'carto' | 'osm'>('carto');
-  const [tileError, setTileError] = useState(false);
   const [destination, setDestination] = useState<DestinationInfo | null>(null);
   const [routeDistanceMeters, setRouteDistanceMeters] = useState<number | null>(null);
   const [routeEtaSeconds, setRouteEtaSeconds] = useState<number | null>(null);
@@ -279,6 +290,11 @@ export function V2XMap({
   const headingUpRef = useRef(headingUp);
   const zoneRadiusRef = useRef(zoneRadius);
   const egoSpeedMsRef = useRef(egoSpeedKmh / 3.6);
+  const localHeadingRef = useRef(egoHeading);
+
+  useEffect(() => {
+    localHeadingRef.current = egoHeading;
+  }, [egoHeading]);
 
   // Imperative 60fps marker state map (never triggers React re-renders)
   const markersRef = useRef<Map<string, InterpolatedMarkerState>>(new Map());
@@ -376,16 +392,6 @@ export function V2XMap({
       style: {
         version: 8,
         sources: {
-          carto: {
-            type: 'raster',
-            tiles: [
-              'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
-              'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
-              'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
-            ],
-            tileSize: 256,
-            attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
-          },
           osm: {
             type: 'raster',
             tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
@@ -395,24 +401,21 @@ export function V2XMap({
         },
         layers: [
           {
-            id: 'carto-tiles',
-            type: 'raster',
-            source: 'carto',
-            layout: {
-              visibility: 'visible',
+            id: 'background',
+            type: 'background',
+            paint: {
+              'background-color': '#0b1220',
             },
           },
           {
-            id: 'osm-tiles',
+            id: 'osm-basemap',
             type: 'raster',
             source: 'osm',
-            layout: {
-              visibility: 'none',
-            },
             paint: {
-              'raster-brightness-max': 0.72,
-              'raster-saturation': -0.3,
-              'raster-contrast': 0.15,
+              'raster-brightness-min': 0.05,
+              'raster-brightness-max': 0.62,
+              'raster-saturation': -0.65,
+              'raster-contrast': 0.18,
             },
           },
         ],
@@ -430,7 +433,6 @@ export function V2XMap({
 
     map.on('error', (ev) => {
       console.warn('[V2XMap] MapLibre tile/render error:', ev?.error || ev);
-      setTileError(true);
     });
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
@@ -441,94 +443,116 @@ export function V2XMap({
       }
     });
 
-    map.on('load', () => {
-      map.resize();
-
+    const ensureZoneLayers = () => {
       if (!map.getSource('zone-source')) {
         map.addSource('zone-source', {
           type: 'geojson',
           data: createZoneGeoJSON(egoLng, egoLat, zoneRadiusRef.current, egoSpeedMsRef.current),
         });
+      }
 
+      if (!map.getLayer('zone-green-fill')) {
         map.addLayer({
           id: 'zone-green-fill',
           type: 'fill',
           source: 'zone-source',
-          filter: ['==', ['get', 'zone'], 'green'],
+          filter: ['==', ['get', 'zone'], 'GREEN'],
           paint: {
             'fill-color': '#22c55e',
-            'fill-opacity': 0.08,
+            'fill-opacity': 0.16,
           },
         });
+      }
 
+      if (!map.getLayer('zone-green-line')) {
         map.addLayer({
           id: 'zone-green-line',
           type: 'line',
           source: 'zone-source',
-          filter: ['==', ['get', 'zone'], 'green'],
+          filter: ['==', ['get', 'zone'], 'GREEN'],
           paint: {
             'line-color': '#22c55e',
-            'line-width': 1.5,
+            'line-width': 2,
           },
         });
+      }
 
+      if (!map.getLayer('zone-yellow-fill')) {
         map.addLayer({
           id: 'zone-yellow-fill',
           type: 'fill',
           source: 'zone-source',
-          filter: ['==', ['get', 'zone'], 'yellow'],
+          filter: ['==', ['get', 'zone'], 'YELLOW'],
           paint: {
             'fill-color': '#eab308',
-            'fill-opacity': 0.13,
+            'fill-opacity': 0.22,
           },
         });
+      }
 
+      if (!map.getLayer('zone-yellow-line')) {
         map.addLayer({
           id: 'zone-yellow-line',
           type: 'line',
           source: 'zone-source',
-          filter: ['==', ['get', 'zone'], 'yellow'],
+          filter: ['==', ['get', 'zone'], 'YELLOW'],
           paint: {
             'line-color': '#facc15',
-            'line-width': 2,
+            'line-width': 2.5,
           },
         });
+      }
 
+      if (!map.getLayer('zone-red-fill')) {
         map.addLayer({
           id: 'zone-red-fill',
           type: 'fill',
           source: 'zone-source',
-          filter: ['==', ['get', 'zone'], 'red'],
+          filter: ['==', ['get', 'zone'], 'RED'],
           paint: {
             'fill-color': '#ef4444',
-            'fill-opacity': 0.2,
+            'fill-opacity': 0.3,
           },
         });
+      }
 
+      if (!map.getLayer('zone-red-line')) {
         map.addLayer({
           id: 'zone-red-line',
           type: 'line',
           source: 'zone-source',
-          filter: ['==', ['get', 'zone'], 'red'],
+          filter: ['==', ['get', 'zone'], 'RED'],
           paint: {
             'line-color': '#ef4444',
-            'line-width': 2.5,
+            'line-width': 3,
           },
         });
+      }
 
+      if (!map.getLayer('quadtree-box-outline')) {
         map.addLayer({
           id: 'quadtree-box-outline',
           type: 'line',
           source: 'zone-source',
-          filter: ['==', ['get', 'shape'], 'quadtree-box'],
+          filter: ['==', ['get', 'zone'], 'QUADTREE'],
           paint: {
             'line-color': '#94a3b8',
-            'line-width': 1.2,
-            'line-opacity': 0.6,
+            'line-width': 1.5,
             'line-dasharray': [4, 4],
           },
         });
       }
+
+      if (map.getLayer('destination-route-line')) {
+        map.moveLayer('destination-route-line');
+      }
+    };
+
+    map.on('style.load', ensureZoneLayers);
+
+    map.on('load', () => {
+      map.resize();
+      ensureZoneLayers();
 
       if (!map.getSource('destination-route-source')) {
         map.addSource('destination-route-source', {
@@ -604,24 +628,6 @@ export function V2XMap({
       mapRef.current = null;
     };
   }, []);
-
-  // Toggle between CartoDB Dark Matter and OpenStreetMap standard tiles
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapLoaded) return;
-    if (map.getLayer('carto-tiles') && map.getLayer('osm-tiles')) {
-      map.setLayoutProperty(
-        'carto-tiles',
-        'visibility',
-        tileProvider === 'carto' ? 'visible' : 'none'
-      );
-      map.setLayoutProperty(
-        'osm-tiles',
-        'visibility',
-        tileProvider === 'osm' ? 'visible' : 'none'
-      );
-    }
-  }, [tileProvider, mapLoaded]);
 
   // Sync nearbyEntities targets into imperative markersRef without React re-renders
   useEffect(() => {
@@ -916,6 +922,15 @@ export function V2XMap({
         onClearDestination={handleClearDestination}
       />
 
+      <MapHudOverlays
+        currentHeadingRef={unwrappedHeadingRef ?? localHeadingRef}
+        headingDeg={egoHeading}
+        speedKmh={egoSpeedKmh}
+        isHeadingUp={headingUp}
+        onToggleHeadingUp={onToggleHeadingUp}
+        activeZoneLevel={activeZoneLevel}
+      />
+
       {/* Compact Zone Legend Pill */}
       <div className="absolute bottom-5 left-4 z-10 flex items-center gap-2 rounded-full bg-slate-900/90 border border-slate-700/80 px-3 py-1.5 text-[11px] font-mono text-slate-200 shadow-lg backdrop-blur-sm">
         <span className="text-red-400 font-semibold">RED: {Math.round(redRadius)}m</span>
@@ -924,21 +939,6 @@ export function V2XMap({
         <span className="text-slate-500">•</span>
         <span className="text-emerald-400 font-semibold">GRN: {Math.round(greenRadius)}m</span>
       </div>
-
-      {/* Tile Provider / OSM Fallback Toggle */}
-      <button
-        type="button"
-        onClick={() => setTileProvider((prev) => (prev === 'carto' ? 'osm' : 'carto'))}
-        title={tileError ? 'Tile error detected — switch to OpenStreetMap fallback' : 'Switch map tiles'}
-        className={`absolute bottom-14 left-4 z-10 flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium shadow-lg border transition-colors ${
-          tileError
-            ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 hover:bg-amber-500/30'
-            : 'bg-slate-900/90 text-slate-300 border-slate-700 hover:bg-slate-800'
-        }`}
-      >
-        <Layers className="h-3.5 w-3.5" />
-        <span>{tileProvider === 'carto' ? 'Carto Dark' : 'OSM Tiles'}</span>
-      </button>
       <button
         type="button"
         onClick={handleLocateMe}
