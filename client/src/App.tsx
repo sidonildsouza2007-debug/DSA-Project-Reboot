@@ -322,7 +322,7 @@ export default function App() {
   };
 
   return (
-    <div className="fixed inset-0 h-[100dvh] w-full flex flex-col overflow-hidden overscroll-none bg-slate-950 text-slate-100">
+    <div className="fixed inset-0 h-[100dvh] w-full flex flex-col overflow-hidden bg-slate-950 text-slate-100">
       {/* Vehicle Registration Modal */}
       {showModal && (
         <div className="fixed inset-0 z-[2000] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
