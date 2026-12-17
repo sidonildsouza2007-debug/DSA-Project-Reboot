@@ -14,7 +14,7 @@ import {
 import { V2XMap } from './components/V2XMap';
 import { AnyNode, RelativeDirection, VehicleTypeOption, ZoneAlert } from './types';
 import { speakTopAlert } from './utils/speechAlert';
-import { evaluateNodeZone, ZoneLevel } from './utils/zonePhysics';
+import { computeZoneRadii, evaluateNodeZone, ZoneLevel } from './utils/zonePhysics';
 import { useAccurateHeading } from './hooks/useAccurateHeading';
 
 const SERVER_URL = import.meta.env.VITE_SERVER_URL || 'http://localhost:3001';
@@ -315,8 +315,14 @@ export default function App() {
         }, null)
       : null;
 
+  const [drawerCollapsed, setDrawerCollapsed] = useState(false);
+  const zoneRadii = computeZoneRadii(egoSpeedKmh / 3.6, zoneRadius);
+  const stopDrawerPropagation = (e: React.SyntheticEvent) => {
+    e.stopPropagation();
+  };
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+    <div className="fixed inset-0 h-[100dvh] w-full flex flex-col overflow-hidden overscroll-none bg-slate-950 text-slate-100">
       {/* Vehicle Registration Modal */}
       {showModal && (
         <div className="fixed inset-0 z-[2000] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
@@ -383,7 +389,7 @@ export default function App() {
       )}
 
       {/* Top Bar */}
-      <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <header className="shrink-0 z-30 border-b border-slate-800 bg-slate-900/80 backdrop-blur px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">
           <div className="p-2 rounded-lg bg-sky-500/15 text-sky-400">
             <Radio className="w-5 h-5" />
@@ -446,69 +452,96 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 p-4">
-        {/* Map + Top Alert Banner */}
-        <section className="lg:col-span-8 flex flex-col gap-3 min-h-[450px]">
-          {gpsError && (
-            <div className="px-4 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs">
-              {gpsError} — Ensure location permissions are enabled on HTTPS.
-            </div>
-          )}
+      {/* Map Wrapper */}
+      <main className="relative flex-1 min-h-[42dvh] w-full overflow-hidden">
+        {egoLat !== null && egoLng !== null ? (
+          <V2XMap
+            egoLat={egoLat}
+            egoLng={egoLng}
+            egoHeading={egoHeading}
+            unwrappedHeading={unwrappedHeading}
+            unwrappedHeadingRef={unwrappedHeadingRef}
+            zoneRadius={zoneRadius}
+            egoSpeedKmh={egoSpeedKmh}
+            gpsAccuracy={gpsAccuracy}
+            vehicleNumber={vehicleNumber}
+            nearbyEntities={nearbyEntities}
+            headingUp={headingUp}
+            onToggleHeadingUp={() => setHeadingUp((prev) => !prev)}
+            activeZoneLevel={activeZoneLevel}
+          />
+        ) : (
+          <div className="absolute inset-0 w-full h-full bg-slate-900 flex items-center justify-center text-sm text-slate-400">
+            Acquiring live GPS coordinates...
+          </div>
+        )}
 
-          {topAlert && (
-            <div
-              className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border ${
-                topAlert.priority === 1
-                  ? 'bg-rose-500/15 border-rose-500/50 text-rose-200'
-                  : topAlert.priority === 2
-                  ? 'bg-orange-500/15 border-orange-500/50 text-orange-200'
-                  : 'bg-amber-500/15 border-amber-500/50 text-amber-200'
-              }`}
-            >
-              <div className="flex items-center gap-2.5">
-                <ShieldAlert className="w-5 h-5 shrink-0" />
-                <div>
-                  <span className="text-xs font-bold uppercase tracking-wider opacity-80">
-                    Priority {topAlert.priority} Alert
-                  </span>
-                  <p className="text-sm font-semibold">{topAlert.message}</p>
-                </div>
+        {(gpsError || topAlert) && (
+          <div className="pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-lg space-y-2">
+            {gpsError && (
+              <div className="px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-200 text-xs backdrop-blur-md">
+                {gpsError} — Ensure location permissions are enabled on HTTPS.
               </div>
-              {topAlert.timeToReach !== null && Number.isFinite(topAlert.timeToReach) && (
-                <span className="text-sm font-mono font-bold px-2.5 py-1 rounded-lg bg-slate-950/60">
-                  {topAlert.timeToReach}s
-                </span>
-              )}
-            </div>
-          )}
-
-          <div className="flex-1">
-            {egoLat !== null && egoLng !== null ? (
-              <V2XMap
-                egoLat={egoLat}
-                egoLng={egoLng}
-                egoHeading={egoHeading}
-                unwrappedHeading={unwrappedHeading}
-                unwrappedHeadingRef={unwrappedHeadingRef}
-                zoneRadius={zoneRadius}
-                egoSpeedKmh={egoSpeedKmh}
-                gpsAccuracy={gpsAccuracy}
-                vehicleNumber={vehicleNumber}
-                nearbyEntities={nearbyEntities}
-                headingUp={headingUp}
-                onToggleHeadingUp={() => setHeadingUp((prev) => !prev)}
-                activeZoneLevel={activeZoneLevel}
-              />
-            ) : (
-              <div className="w-full h-full min-h-[420px] rounded-xl border border-slate-800 bg-slate-900 flex items-center justify-center text-sm text-slate-400">
-                Acquiring live GPS coordinates...
+            )}
+            {topAlert && (
+              <div
+                className={`rounded-xl px-3.5 py-2.5 border flex items-center justify-between gap-3 shadow-lg backdrop-blur-md ${
+                  topAlert.priority === 1
+                    ? 'bg-rose-500/20 border-rose-500/50 text-rose-100'
+                    : topAlert.priority === 2
+                    ? 'bg-amber-500/20 border-amber-500/50 text-amber-100'
+                    : 'bg-sky-500/20 border-sky-500/50 text-sky-100'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <ShieldAlert className="w-4 h-4 shrink-0" />
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider opacity-80">
+                      Priority {topAlert.priority} Alert
+                    </div>
+                    <p className="text-xs font-semibold">{topAlert.message}</p>
+                  </div>
+                </div>
+                {topAlert.timeToReach !== null && Number.isFinite(topAlert.timeToReach) && (
+                  <span className="px-2 py-0.5 rounded-lg bg-slate-950/60 text-[11px] font-mono font-bold shrink-0">
+                    {topAlert.timeToReach}s
+                  </span>
+                )}
               </div>
             )}
           </div>
-        </section>
+        )}
+      </main>
 
-        {/* Control Panel & Telemetry */}
-        <aside className="lg:col-span-4 flex flex-col gap-4">
+      {/* Dedicated Details / Controls Drawer */}
+      <section
+        onWheel={stopDrawerPropagation}
+        onTouchMove={stopDrawerPropagation}
+        onPointerDown={stopDrawerPropagation}
+        className="shrink-0 bg-slate-900 border-t border-slate-800 flex flex-col"
+      >
+        <div className="px-4 py-2 flex items-center justify-between border-b border-slate-800/80">
+          <div className="flex items-center gap-3 text-xs">
+            <span className="font-semibold text-slate-200">Zone &amp; Telemetry</span>
+            <span className="font-mono text-[11px] text-slate-400">
+              <span className="text-red-400">R:{Math.round(zoneRadii.redRadius)}m</span>
+              {' • '}
+              <span className="text-yellow-400">Y:{Math.round(zoneRadii.yellowRadius)}m</span>
+              {' • '}
+              <span className="text-emerald-400">G:{Math.round(zoneRadii.greenRadius)}m</span>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDrawerCollapsed((c) => !c)}
+            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-slate-200 border border-slate-700 transition"
+          >
+            {drawerCollapsed ? 'Expand' : 'Collapse'}
+          </button>
+        </div>
+
+        {!drawerCollapsed && (
+          <div className="max-h-[38dvh] overflow-y-auto overscroll-contain touch-pan-y p-3 grid grid-cols-1 lg:grid-cols-12 gap-3">
           {/* Ego Telemetry & Zone Radius */}
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
             <h2 className="text-sm font-bold text-slate-200 flex items-center gap-2">
@@ -667,8 +700,9 @@ export default function App() {
               )}
             </div>
           </div>
-        </aside>
-      </main>
+        </div>
+        )}
+      </section>
     </div>
   );
 }

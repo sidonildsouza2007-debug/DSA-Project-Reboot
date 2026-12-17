@@ -1,11 +1,11 @@
 import { MutableRefObject, useEffect, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Crosshair } from 'lucide-react';
+import { Compass, Crosshair } from 'lucide-react';
 import { AnyNode } from '../types';
 import { computeZoneRadii, ZoneLevel } from '../utils/zonePhysics';
 import { DestinationInfo, DestinationSearch } from './DestinationSearch';
-import { MapHudOverlays } from './MapHudOverlays';
+import { CompassHud, SpeedometerHud } from './MapHudOverlays';
 
 interface V2XMapProps {
   egoLat: number;
@@ -87,7 +87,7 @@ function createZoneGeoJSON(
   speedMs = 0,
   steps = 64
 ): GeoJSON.FeatureCollection {
-  if (greenZoneMax <= 0) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || greenZoneMax <= 0) {
     return {
       type: 'FeatureCollection',
       features: [],
@@ -120,10 +120,7 @@ function createZoneGeoJSON(
         properties: { zone: 'GREEN' },
         geometry: {
           type: 'Polygon',
-          coordinates: [
-            createCircleCoords(lng, lat, greenRadius, steps, false),
-            createCircleCoords(lng, lat, yellowRadius, steps, true),
-          ],
+          coordinates: [createCircleCoords(lng, lat, greenRadius, steps, false)],
         },
       },
       {
@@ -131,10 +128,7 @@ function createZoneGeoJSON(
         properties: { zone: 'YELLOW' },
         geometry: {
           type: 'Polygon',
-          coordinates: [
-            createCircleCoords(lng, lat, yellowRadius, steps, false),
-            createCircleCoords(lng, lat, redRadius, steps, true),
-          ],
+          coordinates: [createCircleCoords(lng, lat, yellowRadius, steps, false)],
         },
       },
       {
@@ -421,7 +415,7 @@ export function V2XMap({
         ],
       },
       center: [egoLng, egoLat],
-      zoom: 17,
+      zoom: 14.5,
       bearing: headingUp ? egoHeading : 0,
       pitch: 0,
     });
@@ -459,7 +453,7 @@ export function V2XMap({
           filter: ['==', ['get', 'zone'], 'GREEN'],
           paint: {
             'fill-color': '#22c55e',
-            'fill-opacity': 0.16,
+            'fill-opacity': 0.14,
           },
         });
       }
@@ -897,61 +891,89 @@ export function V2XMap({
     zoneRadius
   );
 
+  const stopOverlayPropagation = (e: React.SyntheticEvent) => {
+    e.stopPropagation();
+  };
+
   return (
-    <div
-      className="relative w-full h-full overflow-hidden rounded-xl bg-slate-950"
-      style={{ minHeight: '100dvh' }}
-    >
+    <div className="relative w-full h-full overflow-hidden bg-slate-950">
       <div
         ref={mapContainerRef}
-        style={{
-          position: 'absolute',
-          inset: 0,
-          width: '100%',
-          height: '100%',
-          minHeight: '100dvh',
-        }}
+        className="absolute inset-0 w-full h-full"
       />
 
-      <DestinationSearch
-        destination={destination}
-        routeDistanceMeters={routeDistanceMeters}
-        routeEtaSeconds={routeEtaSeconds}
-        onSelectDestination={handleSelectDestination}
-        onShowRoute={handleShowRoute}
-        onClearDestination={handleClearDestination}
-      />
+      {/* Unified Floating Overlays Grid */}
+      <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3">
+        {/* Top Row: Search Bar + Compass HUD */}
+        <div className="flex items-start gap-2">
+          <DestinationSearch
+            destination={destination}
+            routeDistanceMeters={routeDistanceMeters}
+            routeEtaSeconds={routeEtaSeconds}
+            onSelectDestination={handleSelectDestination}
+            onShowRoute={handleShowRoute}
+            onClearDestination={handleClearDestination}
+          />
+          <CompassHud
+            currentHeadingRef={unwrappedHeadingRef ?? localHeadingRef}
+            headingDeg={egoHeading}
+            isHeadingUp={headingUp}
+            onToggleHeadingUp={onToggleHeadingUp}
+          />
+        </div>
 
-      <MapHudOverlays
-        currentHeadingRef={unwrappedHeadingRef ?? localHeadingRef}
-        headingDeg={egoHeading}
-        speedKmh={egoSpeedKmh}
-        isHeadingUp={headingUp}
-        onToggleHeadingUp={onToggleHeadingUp}
-        activeZoneLevel={activeZoneLevel}
-      />
+        {/* Bottom Row: Speedometer HUD + R/Y/G Pill + Locate Me / Heading-Up */}
+        <div className="flex items-end justify-between gap-2">
+          <SpeedometerHud
+            speedKmh={egoSpeedKmh}
+            activeZoneLevel={activeZoneLevel}
+          />
 
-      {/* Compact Zone Legend Pill */}
-      <div className="absolute bottom-5 left-4 z-10 flex items-center gap-2 rounded-full bg-slate-900/90 border border-slate-700/80 px-3 py-1.5 text-[11px] font-mono text-slate-200 shadow-lg backdrop-blur-sm">
-        <span className="text-red-400 font-semibold">RED: {Math.round(redRadius)}m</span>
-        <span className="text-slate-500">•</span>
-        <span className="text-yellow-400 font-semibold">YEL: {Math.round(yellowRadius)}m</span>
-        <span className="text-slate-500">•</span>
-        <span className="text-emerald-400 font-semibold">GRN: {Math.round(greenRadius)}m</span>
+          <div className="hidden sm:flex items-center gap-2 rounded-full bg-slate-900/90 border border-slate-700/80 px-3 py-1.5 text-[11px] font-mono text-slate-200 shadow-lg backdrop-blur-sm">
+            <span className="text-red-400 font-semibold">R: {Math.round(redRadius)}m</span>
+            <span className="text-slate-500">•</span>
+            <span className="text-yellow-400 font-semibold">Y: {Math.round(yellowRadius)}m</span>
+            <span className="text-slate-500">•</span>
+            <span className="text-emerald-400 font-semibold">G: {Math.round(greenRadius)}m</span>
+          </div>
+
+          <div
+            className="pointer-events-auto shrink-0 flex flex-col gap-2"
+            onPointerDown={stopOverlayPropagation}
+            onTouchStart={stopOverlayPropagation}
+            onMouseDown={stopOverlayPropagation}
+          >
+            {onToggleHeadingUp && (
+              <button
+                type="button"
+                onClick={onToggleHeadingUp}
+                title={headingUp ? 'Switch to North-Up' : 'Switch to Heading-Up'}
+                className={`flex items-center justify-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold shadow-lg border transition-colors ${
+                  headingUp
+                    ? 'bg-slate-900/90 text-sky-300 border-sky-500/40 hover:bg-slate-800'
+                    : 'bg-slate-900/90 text-slate-200 border-slate-700 hover:bg-slate-800'
+                }`}
+              >
+                <Compass className="h-3.5 w-3.5" />
+                <span>{headingUp ? 'Heading-Up' : 'North-Up'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleLocateMe}
+              title="Locate Me"
+              className={`flex items-center justify-center gap-1.5 rounded-full px-3.5 py-2.5 text-xs font-semibold shadow-lg border transition-colors ${
+                autoFollow
+                  ? 'bg-sky-500 text-slate-950 border-sky-400'
+                  : 'bg-slate-900/90 text-slate-100 border-slate-700 hover:bg-slate-800'
+              }`}
+            >
+              <Crosshair className="h-4 w-4" />
+              <span>Locate Me</span>
+            </button>
+          </div>
+        </div>
       </div>
-      <button
-        type="button"
-        onClick={handleLocateMe}
-        title="Locate Me"
-        className={`absolute bottom-5 right-4 z-10 flex items-center gap-1.5 rounded-full px-3.5 py-2.5 text-xs font-semibold shadow-lg border transition-colors ${
-          autoFollow
-            ? 'bg-sky-500 text-slate-950 border-sky-400'
-            : 'bg-slate-900/90 text-slate-100 border-slate-700 hover:bg-slate-800'
-        }`}
-      >
-        <Crosshair className="h-4 w-4" />
-        <span>Locate Me</span>
-      </button>
     </div>
   );
 }

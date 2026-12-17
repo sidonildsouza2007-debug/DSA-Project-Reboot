@@ -99,7 +99,7 @@ export function DestinationSearch({
 
   return (
     <div
-      className="absolute top-3 left-3 right-14 z-30 pointer-events-auto max-w-md space-y-2"
+      className="pointer-events-auto flex-1 min-w-0 max-w-md space-y-2"
       onPointerDown={stopMapEvents}
       onTouchStart={stopMapEvents}
       onMouseDown={stopMapEvents}
