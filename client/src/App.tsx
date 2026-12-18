@@ -402,7 +402,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen w-full flex flex-col bg-slate-950 text-slate-100">
+    <div className="min-h-screen w-full flex flex-col bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 text-slate-100">
       {/* Vehicle Registration Modal */}
       {showModal && (
         <div className="fixed inset-0 z-[2000] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
@@ -598,7 +598,7 @@ export default function App() {
         onWheel={stopDrawerPropagation}
         onTouchMove={stopDrawerPropagation}
         onPointerDown={stopDrawerPropagation}
-        className="shrink-0 bg-slate-900 border-t border-slate-800 flex flex-col"
+        className="shrink-0 bg-slate-900/55 backdrop-blur-xl border-t border-white/15 flex flex-col shadow-2xl"
       >
         <div className="px-4 py-2 flex items-center justify-between border-b border-slate-800/80">
           <div className="flex items-center gap-3 text-xs">

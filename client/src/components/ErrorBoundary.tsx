@@ -31,7 +31,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     if (this.state.hasError) {
       return (
         <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
-          <div className="max-w-md w-full rounded-2xl bg-slate-900 border border-rose-500/40 p-6 space-y-4 shadow-2xl">
+          <div className="max-w-md w-full rounded-2xl bg-slate-900/60 backdrop-blur-xl border border-rose-400/35 p-6 space-y-4 shadow-2xl">
             <h1 className="text-lg font-bold text-rose-400">
               Vehicle Detection and Accident Prevention
             </h1>

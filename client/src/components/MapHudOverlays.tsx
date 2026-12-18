@@ -77,7 +77,7 @@ export function CompassHud({
       onTouchStart={stopPropagation}
       onMouseDown={stopPropagation}
       title={isHeadingUp ? 'Heading-Up (click for North-Up)' : 'North-Up (click for Heading-Up)'}
-      className="pointer-events-auto shrink-0 flex flex-col items-center gap-1 rounded-2xl bg-slate-900/85 border border-slate-700/80 p-2 shadow-xl backdrop-blur-md hover:bg-slate-800/90 transition-colors"
+      className="pointer-events-auto shrink-0 flex flex-col items-center gap-1 rounded-2xl bg-slate-900/55 border border-white/15 p-2 shadow-2xl backdrop-blur-xl hover:bg-slate-800/70 transition-colors"
     >
       <div className="relative h-12 w-12 flex items-center justify-center">
         {/* Rotating Compass Rose */}
@@ -127,7 +127,7 @@ export function SpeedometerHud({
   const strokeColor = getZoneStrokeColor(activeZoneLevel);
 
   return (
-    <div className="pointer-events-none shrink-0 flex flex-col items-center justify-center rounded-2xl bg-slate-900/85 border border-slate-700/80 p-2 shadow-xl backdrop-blur-md">
+    <div className="pointer-events-none shrink-0 flex flex-col items-center justify-center rounded-2xl bg-slate-900/55 border border-white/15 p-2 shadow-2xl backdrop-blur-xl">
       <div className="relative h-18 w-18 flex items-center justify-center">
         <svg width="72" height="72" viewBox="0 0 80 80" className="rotate-[135deg]">
           <circle

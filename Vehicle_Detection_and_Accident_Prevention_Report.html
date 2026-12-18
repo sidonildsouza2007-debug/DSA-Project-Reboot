@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Vehicle Detection and Accident Prevention — Technical Report</title>
+  <style>
+    @page { margin: 18mm 16mm; size: A4; }
+    body {
+      font-family: 'Segoe UI', Roboto, Arial, sans-serif;
+      color: #0f172a;
+      line-height: 1.55;
+      font-size: 11pt;
+      margin: 0;
+    }
+    h1 { font-size: 22pt; color: #0284c7; margin-bottom: 4px; border-bottom: 3px solid #0284c7; padding-bottom: 8px; }
+    h2 { font-size: 14pt; color: #0f172a; margin-top: 22px; border-left: 4px solid #0284c7; padding-left: 10px; page-break-after: avoid; }
+    h3 { font-size: 11.5pt; color: #1e293b; margin-top: 14px; page-break-after: avoid; }
+    p, li { color: #334155; }
+    .subtitle { font-size: 11pt; color: #475569; margin-bottom: 18px; }
+    table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 9.5pt; page-break-inside: avoid; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; vertical-align: top; }
+    th { background: #f1f5f9; color: #0f172a; font-weight: 700; }
+    code, pre {
+      font-family: 'Consolas', 'Courier New', monospace;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 4px;
+    }
+    code { padding: 1px 4px; font-size: 9.5pt; }
+    pre { padding: 10px; font-size: 9pt; overflow-x: auto; page-break-inside: avoid; }
+    .box {
+      background: #f0f9ff;
+      border: 1px solid #bae6fd;
+      border-radius: 6px;
+      padding: 10px 14px;
+      margin: 12px 0;
+      page-break-inside: avoid;
+    }
+  </style>
+</head>
+<body>
+  <h1>Vehicle Detection and Accident Prevention (VDAP)</h1>
+  <div class="subtitle">Comprehensive Technical Architecture, Data Structures, Mathematical Formulas &amp; API Report</div>
+
+  <h2>1. Project Overview</h2>
+  <p>
+    <strong>Vehicle Detection and Accident Prevention (VDAP)</strong> is a real-time V2X (Vehicle-to-Everything) / VANET web application
+    designed to detect nearby vehicles, emergency responders, traffic signals, and road signs in real time, compute collision risks,
+    issue speed-aware voice and visual warnings, and provide hazard-aware turn-by-turn navigation.
+  </p>
+  <div class="box">
+    <strong>Core Capabilities:</strong> Live GPS tracking, tilt-compensated compass fusion, 60fps imperative map rendering,
+    three dynamic speed-scaled safety zones (Red, Yellow, Green), bidirectional Vehicle-to-RSU (Traffic Signal / Sign) alerts,
+    and A* safest-route navigation.
+  </div>
+
+  <h2>2. Data Structures Used &amp; Why</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Data Structure</th>
+        <th>Where Used</th>
+        <th>Complexity</th>
+        <th>Why It Is Used</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Quadtree</strong></td>
+        <td>Backend Spatial Index (<code>server/</code>)</td>
+        <td>O(log N + K) range query</td>
+        <td>Efficiently partitions 2D geographic space so each vehicle only queries nearby nodes within its detection radius instead of scanning all connected clients in O(N).</td>
+      </tr>
+      <tr>
+        <td><strong>Min-Heap (Priority Queue)</strong></td>
+        <td>Alert Engine &amp; <code>RoadGraph</code> A* (<code>client/src/dsa/routeGraph.ts</code>)</td>
+        <td>O(log N) push / pop</td>
+        <td>Orders active threats by highest severity/lowest Time-to-Collision (tCPA) and drives A* pathfinding frontier expansion in O((V + E) log V).</td>
+      </tr>
+      <tr>
+        <td><strong>Weighted Directed Graph (Adjacency List)</strong></td>
+        <td><code>RoadGraph</code> (<code>client/src/dsa/routeGraph.ts</code>)</td>
+        <td>O(V + E) space</td>
+        <td>Models road intersections as vertices (keyed by <code>lat.toFixed(5),lng.toFixed(5)</code>) and road segments as weighted directed edges with travel time + hazard penalties.</td>
+      </tr>
+      <tr>
+        <td><strong>Circular Doubly Linked List</strong></td>
+        <td><code>SignalPhaseRing</code> (<code>client/src/dsa/signalApproachEngine.ts</code>)</td>
+        <td>O(1) phase transition</td>
+        <td>Cycles Traffic Signal phases continuously (<code>RED ⇄ GREEN ⇄ YELLOW ⇄ RED</code>) with configurable durations and instant manual phase override.</td>
+      </tr>
+      <tr>
+        <td><strong>Augmented Interval BST</strong></td>
+        <td><code>ApproachIntervalTree</code> (<code>client/src/dsa/signalApproachEngine.ts</code>)</td>
+        <td>O(log M + K) query</td>
+        <td>Indexes each Signal/Sign's approach-heading corridor (splitting 360°/0° wrap-around intervals) to match approaching vehicle headings rapidly.</td>
+      </tr>
+      <tr>
+        <td><strong>FIFO Queue</strong></td>
+        <td><code>ApproachLaneQueue</code> (<code>client/src/dsa/signalApproachEngine.ts</code>)</td>
+        <td>O(1) enqueue</td>
+        <td>Tracks incoming vehicles approaching a Signal/Sign RSU node, ordered by distance to compute ETA and Stopping Sight Distance violation risk.</td>
+      </tr>
+      <tr>
+        <td><strong>Hash Map (<code>Map</code> / <code>useRef</code>)</strong></td>
+        <td>60fps Marker Cache &amp; 150m Alert Gate</td>
+        <td>O(1) lookup</td>
+        <td>Stores interpolated marker states without triggering React re-renders and tracks per-node alert escalation/150m closing distance.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>3. Mathematical &amp; Engineering Formulas</h2>
+
+  <h3>3.1 Stopping Sight Distance (SSD)</h3>
+  <p>Used in <code>client/src/utils/zonePhysics.ts</code> and <code>ApproachLaneQueue</code> to compute safe braking distance from speed <em>v</em> (m/s), reaction time <em>t<sub>r</sub> = 2.0 s</em>, and deceleration <em>a = 3.4 m/s²</em>:</p>
+  <pre>SSD(v) = v * 2.0 + (v * v) / (2 * 3.4)</pre>
+
+  <h3>3.2 Dynamic Concentric Zone Radii</h3>
+  <p>Computes strictly nested Red, Yellow, and Green zone radii (meters) from ego speed <em>v<sub>self</sub></em> and outer slider <code>greenZoneMax</code> (0–2000 m):</p>
+  <pre>rawRed    = clamp(SSD(v_self) * 1.5 + 30, 80, 300)
+rawYellow = clamp(rawRed * 2.5, 250, 750)
+greenRadius = greenZoneMax
+// If rawYellow &gt;= greenRadius or rawRed &gt;= rawYellow:
+//   redRadius = greenRadius * 0.30, yellowRadius = greenRadius * 0.65</pre>
+
+  <h3>3.3 Haversine Distance &amp; Bearing</h3>
+  <p>Used for great-circle distance and bearing between two GPS coordinates:</p>
+  <pre>a = sin²(Δlat/2) + cos(lat1) * cos(lat2) * sin²(Δlng/2)
+d = 2 * R * atan2(√a, √(1 - a))   where R = 6,371,000 m</pre>
+
+  <h3>3.4 Closest Point of Approach (CPA) &amp; Combined Braking</h3>
+  <p>Evaluates collision risk using both ego speed (<em>v<sub>A</sub></em>) and approaching node speed (<em>v<sub>B</sub></em>):</p>
+  <pre>combinedSSD = SSD(v_A) + SSD(v_B)
+isConverging = (P_rel · V_rel) &lt; 0
+v_close = -(P_rel · V_rel) / |P_rel|
+t_CPA = distance / v_close</pre>
+  <ul>
+    <li><strong>RED (Critical):</strong> <code>distance &lt;= max(redRadius, combinedSSD)</code> OR <code>(isConverging &amp;&amp; t_CPA &lt;= 3s)</code> OR Emergency Vehicle inside Yellow zone.</li>
+    <li><strong>YELLOW (Caution):</strong> <code>distance &lt;= max(yellowRadius, combinedSSD * 2)</code> OR <code>(isConverging &amp;&amp; t_CPA &lt;= 7s)</code> OR Red/Yellow Signal ahead.</li>
+    <li><strong>GREEN (Awareness):</strong> Inside <code>greenRadius</code> outside Red/Yellow.</li>
+  </ul>
+
+  <h3>3.5 Web Mercator Screen Radius Projection</h3>
+  <p>Used by the SVG ring overlay fallback (<code>metersToScreenRadius</code>) to keep zone circles dead-center at any zoom:</p>
+  <pre>metersPerPixel = (156543.03392 * cos(lat * π / 180)) / 2^zoom
+screenRadiusPx = meters / metersPerPixel</pre>
+
+  <h2>4. Web Technologies Used</h2>
+  <ul>
+    <li><strong>Frontend:</strong> React 18, TypeScript, Vite 6, Tailwind CSS v4, Lucide React icons.</li>
+    <li><strong>Mapping &amp; Visualization:</strong> MapLibre GL JS (WebGL2), GeoJSON layers, imperative 60fps <code>requestAnimationFrame</code> marker interpolation, and SVG HUD overlays.</li>
+    <li><strong>Backend:</strong> Node.js, Express, Socket.io (real-time bidirectional WebSocket telemetry).</li>
+    <li><strong>Deployment:</strong> Vercel (Frontend SPA) and Render/Railway (Node.js + Socket.io Backend).</li>
+  </ul>
+
+  <h2>5. APIs &amp; Browser Interfaces Used</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>API / Service</th>
+        <th>Purpose</th>
+        <th>Keyless / Auth</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>OpenStreetMap Raster Tiles</strong></td>
+        <td>Base map tiles (<code>tile.openstreetmap.org/{z}/{x}/{y}.png</code>) with dark-dimmed MapLibre paint properties.</td>
+        <td>Keyless</td>
+      </tr>
+      <tr>
+        <td><strong>Nominatim Geocoding API</strong></td>
+        <td>Debounced destination autocomplete search (<code>nominatim.openstreetmap.org/search</code>).</td>
+        <td>Keyless</td>
+      </tr>
+      <tr>
+        <td><strong>OSRM Routing API</strong></td>
+        <td>Alternative driving routes fed into <code>RoadGraph</code> A* (<code>router.project-osrm.org/route/v1/driving</code>).</td>
+        <td>Keyless</td>
+      </tr>
+      <tr>
+        <td><strong>W3C Geolocation API</strong></td>
+        <td>High-accuracy live GPS tracking via <code>navigator.geolocation.watchPosition</code>.</td>
+        <td>Browser Native</td>
+      </tr>
+      <tr>
+        <td><strong>W3C DeviceOrientation API</strong></td>
+        <td>Tilt-compensated compass heading fusion.</td>
+        <td>Browser Native</td>
+      </tr>
+      <tr>
+        <td><strong>Web Speech API</strong></td>
+        <td>Hands-free voice alerts via <code>window.speechSynthesis</code>.</td>
+        <td>Browser Native</td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>

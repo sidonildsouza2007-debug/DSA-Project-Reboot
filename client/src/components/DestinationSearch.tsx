@@ -117,7 +117,7 @@ export function DestinationSearch({
       onTouchStart={stopMapEvents}
       onMouseDown={stopMapEvents}
     >
-      <div className="relative flex items-center rounded-xl bg-slate-900/95 border border-slate-700/80 shadow-xl backdrop-blur-sm">
+      <div className="relative flex items-center rounded-xl bg-slate-900/60 border border-white/15 shadow-2xl backdrop-blur-xl">
         <Search className="h-4 w-4 text-slate-400 ml-3 shrink-0" />
         <input
           type="text"
@@ -160,7 +160,7 @@ export function DestinationSearch({
       </div>
 
       {open && results.length > 0 && (
-        <ul className="rounded-xl bg-slate-900/95 border border-slate-700/80 shadow-2xl overflow-hidden divide-y divide-slate-800 max-h-56 overflow-y-auto">
+        <ul className="rounded-xl bg-slate-900/70 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden divide-y divide-white/10 max-h-56 overflow-y-auto">
           {results.map((item) => (
             <li key={item.place_id}>
               <button
@@ -186,7 +186,7 @@ export function DestinationSearch({
       )}
 
       {destination && (
-        <div className="rounded-xl bg-slate-900/95 border border-sky-500/40 px-3 py-2 shadow-xl backdrop-blur-sm flex items-center justify-between gap-2">
+        <div className="rounded-xl bg-slate-900/60 border border-sky-400/35 px-3 py-2 shadow-2xl backdrop-blur-xl flex items-center justify-between gap-2">
           <div className="min-w-0">
             <div className="text-xs font-semibold text-slate-100 truncate">
               {destination.name}

@@ -53,7 +53,7 @@ export function AppNavbar({
       : 'bg-sky-500/20 text-sky-300 border-sky-500/40';
 
   return (
-    <header className="shrink-0 z-30 border-b border-slate-800 bg-slate-900/95 backdrop-blur px-3 py-2 space-y-2">
+    <header className="shrink-0 z-30 border-b border-white/15 bg-slate-900/55 backdrop-blur-xl shadow-lg px-3 py-2 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="p-1.5 rounded-lg bg-sky-500/15 text-sky-400 shrink-0">
