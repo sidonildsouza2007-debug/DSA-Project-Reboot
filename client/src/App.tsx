@@ -264,20 +264,6 @@ export default function App() {
     socketRef.current.emit('update_zone_radius', { zoneRadius });
   }, [zoneRadius]);
 
-  // Emit telemetry to server whenever ego state changes
-  useEffect(() => {
-    if (!socketRef.current?.connected || !vehicleNumber || egoLat === null || egoLng === null) return;
-    socketRef.current.emit('telemetry:update', {
-      vehicleNumber,
-      vehicleType,
-      lat: egoLat,
-      lng: egoLng,
-      speed: egoSpeedKmh / 3.6,
-      heading: egoHeading,
-      zoneRadius,
-    });
-  }, [connected, vehicleNumber, vehicleType, egoLat, egoLng, egoSpeedKmh, egoHeading, zoneRadius]);
-
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = formNumber.trim().toUpperCase();
@@ -374,6 +360,43 @@ export default function App() {
       : [];
 
   const zoneRadii = computeZoneRadii(egoSpeedKmh / 3.6, zoneRadius);
+
+  // Emit telemetry to server whenever ego state changes
+  useEffect(() => {
+    if (!socketRef.current?.connected || !vehicleNumber || egoLat === null || egoLng === null) return;
+    const pinnedLat = nodeRole === 'SIGNAL' && staticAnchor ? staticAnchor.lat : egoLat;
+    const pinnedLng = nodeRole === 'SIGNAL' && staticAnchor ? staticAnchor.lng : egoLng;
+    socketRef.current.emit('telemetry:update', {
+      vehicleNumber,
+      vehicleType,
+      nodeCategory: nodeRole === 'SIGNAL' ? 'SIGNAL' : nodeRole === 'SIGN' ? 'SIGN' : undefined,
+      lat: pinnedLat,
+      lng: pinnedLng,
+      speed: nodeRole === 'VEHICLE' ? egoSpeedKmh / 3.6 : 0,
+      heading: egoHeading,
+      zoneRadius,
+      signCode: nodeRole === 'SIGN' ? signType : undefined,
+      signalPhase: nodeRole === 'SIGNAL' ? signalPhase : undefined,
+      linkedSignalId: nodeRole === 'SIGNAL' && linkedSignalId ? linkedSignalId : undefined,
+      facingAngle: nodeRole !== 'VEHICLE' ? facingAngle : undefined,
+      staticAnchor: nodeRole === 'SIGNAL' && Boolean(staticAnchor),
+    });
+  }, [
+    connected,
+    vehicleNumber,
+    vehicleType,
+    egoLat,
+    egoLng,
+    egoSpeedKmh,
+    egoHeading,
+    zoneRadius,
+    nodeRole,
+    staticAnchor,
+    signType,
+    signalPhase,
+    linkedSignalId,
+    facingAngle,
+  ]);
   const stopDrawerPropagation = (e: React.SyntheticEvent) => {
     e.stopPropagation();
   };

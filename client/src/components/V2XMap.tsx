@@ -308,6 +308,17 @@ export function V2XMap({
   const zoneRadiusRef = useRef(zoneRadius);
   const egoSpeedMsRef = useRef(egoSpeedKmh / 3.6);
   const localHeadingRef = useRef(egoHeading);
+  const centerAnchorRef = useRef({
+    lng: egoLng,
+    lat: egoLat,
+    heading: egoHeading,
+    speedMs: egoSpeedKmh / 3.6,
+  });
+  const isNavigatingRef = useRef(false);
+  const lastRerouteAtRef = useRef(0);
+  const svgGreenRef = useRef<SVGCircleElement | null>(null);
+  const svgYellowRef = useRef<SVGCircleElement | null>(null);
+  const svgRedRef = useRef<SVGCircleElement | null>(null);
 
   useEffect(() => {
     localHeadingRef.current = egoHeading;
@@ -892,10 +903,19 @@ export function V2XMap({
           : unwrappedHeading;
         const wrappedHeading = ((rawUnwrapped % 360) + 360) % 360;
 
+        // Update shared centerAnchorRef as sole source of truth
+        centerAnchorRef.current = {
+          lng: ego.currentLng,
+          lat: ego.currentLat,
+          heading: wrappedHeading,
+          speedMs: egoSpeedMsRef.current,
+        };
+        const anchor = centerAnchorRef.current;
+
         // Heading-Up map rotation via jumpTo (never easeTo/flyTo on continuous ticks)
         if (autoFollowRef.current) {
           map.jumpTo({
-            center: [ego.currentLng, ego.currentLat],
+            center: [anchor.lng, anchor.lat],
             bearing: headingUpRef.current ? wrappedHeading : 0,
           });
         }
@@ -905,12 +925,55 @@ export function V2XMap({
         if (zoneSource) {
           zoneSource.setData(
             createZoneGeoJSON(
-              ego.currentLng,
-              ego.currentLat,
+              anchor.lng,
+              anchor.lat,
               zoneRadiusRef.current,
-              egoSpeedMsRef.current
+              anchor.speedMs
             )
           );
+        }
+
+        // Update SVG ring overlay directly at 60fps so node stays dead-center
+        const pt = map.project([anchor.lng, anchor.lat]);
+        const z = map.getZoom();
+        const radii = computeZoneRadii(anchor.speedMs, zoneRadiusRef.current);
+        const updateSvgCircle = (el: SVGCircleElement | null, rMeters: number) => {
+          if (!el) return;
+          el.setAttribute('cx', String(pt.x));
+          el.setAttribute('cy', String(pt.y));
+          el.setAttribute('r', String(metersToScreenRadius(rMeters, anchor.lat, z)));
+        };
+        updateSvgCircle(svgGreenRef.current, radii.greenRadius);
+        updateSvgCircle(svgYellowRef.current, radii.yellowRadius);
+        updateSvgCircle(svgRedRef.current, radii.redRadius);
+
+        // Off-route (>60m) silent reroute check during active navigation
+        if (
+          isNavigatingRef.current &&
+          routeCoordsRef.current.length >= 2 &&
+          Date.now() - lastRerouteAtRef.current > 6000
+        ) {
+          let minDist = Infinity;
+          for (let i = 0; i < routeCoordsRef.current.length; i += 2) {
+            const [cLng, cLat] = routeCoordsRef.current[i];
+            const d = haversineMeters(anchor.lat, anchor.lng, cLat, cLng);
+            if (d < minDist) minDist = d;
+          }
+          if (minDist > 60 && destination) {
+            lastRerouteAtRef.current = Date.now();
+            computeSafestRoute(
+              anchor.lat,
+              anchor.lng,
+              destination.lat,
+              destination.lng,
+              buildHazardPenaltyFn()
+            ).then((res) => {
+              applyRouteResult(res);
+              if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                window.speechSynthesis.speak(new SpeechSynthesisUtterance('Rerouting.'));
+              }
+            });
+          }
         }
 
         // Rotate inner user arrow (0deg in Heading-Up, wrappedHeading in North-Up)
@@ -1037,14 +1100,16 @@ export function V2XMap({
       );
       applyRouteResult(result);
     }
+    isNavigatingRef.current = true;
     setIsNavigating(true);
     autoFollowRef.current = true;
     setAutoFollow(true);
+    map.stop();
     map.easeTo({
       center: [egoLng, egoLat],
-      zoom: 17,
+      zoom: Math.max(map.getZoom(), 16.5),
       bearing: headingUp ? egoHeading : 0,
-      pitch: 45,
+      pitch: 52,
       duration: 600,
     });
   };
@@ -1098,6 +1163,7 @@ export function V2XMap({
   };
 
   const handleClearDestination = () => {
+    isNavigatingRef.current = false;
     setIsNavigating(false);
     setDestination(null);
     mapRef.current?.easeTo({ pitch: 0, duration: 400 });
@@ -1147,33 +1213,72 @@ export function V2XMap({
       />
 
       {/* SVG Ring Overlay Fallback (always visible, pointer-events-none) */}
-      {svgScreenCenter && greenRadius > 0 && (
+      {greenRadius > 0 && (
         <svg className="pointer-events-none absolute inset-0 z-10 w-full h-full overflow-visible">
           <circle
-            cx={svgScreenCenter.x}
-            cy={svgScreenCenter.y}
-            r={metersToScreenRadius(greenRadius, egoLat, svgScreenCenter.zoom)}
+            ref={svgGreenRef}
+            cx={svgScreenCenter?.x ?? 0}
+            cy={svgScreenCenter?.y ?? 0}
+            r={svgScreenCenter ? metersToScreenRadius(greenRadius, egoLat, svgScreenCenter.zoom) : 0}
             fill="rgba(34, 197, 94, 0.08)"
             stroke="#22c55e"
             strokeWidth={1.5}
           />
           <circle
-            cx={svgScreenCenter.x}
-            cy={svgScreenCenter.y}
-            r={metersToScreenRadius(yellowRadius, egoLat, svgScreenCenter.zoom)}
+            ref={svgYellowRef}
+            cx={svgScreenCenter?.x ?? 0}
+            cy={svgScreenCenter?.y ?? 0}
+            r={svgScreenCenter ? metersToScreenRadius(yellowRadius, egoLat, svgScreenCenter.zoom) : 0}
             fill="rgba(234, 179, 8, 0.12)"
             stroke="#facc15"
             strokeWidth={2}
           />
           <circle
-            cx={svgScreenCenter.x}
-            cy={svgScreenCenter.y}
-            r={metersToScreenRadius(redRadius, egoLat, svgScreenCenter.zoom)}
+            ref={svgRedRef}
+            cx={svgScreenCenter?.x ?? 0}
+            cy={svgScreenCenter?.y ?? 0}
+            r={svgScreenCenter ? metersToScreenRadius(redRadius, egoLat, svgScreenCenter.zoom) : 0}
             fill="rgba(239, 68, 68, 0.18)"
             stroke="#ef4444"
             strokeWidth={2.5}
           />
         </svg>
+      )}
+
+      {/* Turn-by-Turn Navigation HUD Banner */}
+      {isNavigating && destination && (
+        <div className="pointer-events-auto absolute top-3 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-md rounded-xl bg-emerald-950/95 border border-emerald-500/50 px-3.5 py-2.5 shadow-2xl backdrop-blur-md flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-emerald-300 truncate">
+              Head toward {destination.name}
+            </div>
+            <div className="text-[11px] font-mono text-slate-200">
+              {routeDistanceMeters !== null
+                ? routeDistanceMeters >= 1000
+                  ? `${(routeDistanceMeters / 1000).toFixed(1)} km`
+                  : `${Math.round(routeDistanceMeters)} m`
+                : '--'}
+              {' • '}
+              {routeEtaSeconds !== null ? `${Math.max(1, Math.round(routeEtaSeconds / 60))} min` : '--'}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleLocateMe}
+              className="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 text-[11px] font-semibold"
+            >
+              Recenter
+            </button>
+            <button
+              type="button"
+              onClick={handleClearDestination}
+              className="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/40 text-[11px] font-semibold"
+            >
+              Exit Nav
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Unified Floating Overlays Grid */}
