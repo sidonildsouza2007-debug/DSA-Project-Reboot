@@ -293,6 +293,8 @@ export function V2XMap({
   const [routeEtaSeconds, setRouteEtaSeconds] = useState<number | null>(null);
   const [routeStats, setRouteStats] = useState<RouteStats | null>(null);
   const [routeToast, setRouteToast] = useState<string | null>(null);
+  const [zoneSrcOk, setZoneSrcOk] = useState(false);
+  const [isNavigating, setIsNavigating] = useState(false);
   const destMarkerRef = useRef<maplibregl.Marker | null>(null);
   const routeCoordsRef = useRef<[number, number][]>([]);
   const routeResultRef = useRef<SafeRouteResult | null>(null);
@@ -344,22 +346,46 @@ export function V2XMap({
     egoSpeedMsRef.current = egoSpeedKmh / 3.6;
   }, [egoSpeedKmh]);
 
+  const syncZoneSource = (latVal = egoLat, lngVal = egoLng, radVal = zoneRadiusRef.current, speedVal = egoSpeedMsRef.current) => {
+    const map = mapRef.current;
+    if (!map) return;
+    const safeLat = Number.isFinite(latVal) ? latVal : 12.9716;
+    const safeLng = Number.isFinite(lngVal) ? lngVal : 77.5946;
+    const safeRad = radVal === 0 ? 0 : Math.min(2000, Math.max(50, radVal));
+    const safeSpeed = Number.isFinite(speedVal) ? speedVal : 0;
+
+    const zSrc = map.getSource('zone-source') as maplibregl.GeoJSONSource | undefined;
+    const cSrc = map.getSource('zone-centers-source') as maplibregl.GeoJSONSource | undefined;
+    if (zSrc) {
+      const data = createZoneGeoJSON(safeLng, safeLat, safeRad, safeSpeed);
+      zSrc.setData(data);
+      setZoneSrcOk(data.features.length > 0 || safeRad === 0);
+    } else {
+      setZoneSrcOk(false);
+    }
+    if (cSrc) {
+      const radii = computeZoneRadii(safeSpeed, safeRad);
+      cSrc.setData({
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            properties: {
+              redR: Math.round(radii.redRadius),
+              yellowR: Math.round(radii.yellowRadius),
+              greenR: Math.round(radii.greenRadius),
+            },
+            geometry: { type: 'Point', coordinates: [safeLng, safeLat] },
+          },
+        ],
+      });
+    }
+  };
+
   // Immediately resize zone-source GeoJSON when zoneRadius, egoSpeedKmh, ego coordinates, or mapLoaded change
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapLoaded) return;
-    const zoneSource = map.getSource('zone-source') as maplibregl.GeoJSONSource | undefined;
-    if (zoneSource) {
-      const data = createZoneGeoJSON(egoLng, egoLat, zoneRadius, egoSpeedKmh / 3.6);
-      zoneSource.setData(data);
-      if (data.features.length === 0 && !warnedZoneMissingRef.current && Number.isFinite(egoLat) && Number.isFinite(egoLng)) {
-        warnedZoneMissingRef.current = true;
-        console.warn('[V2XMap] zone-source GeoJSON is empty despite valid GPS coordinates.');
-      }
-    } else if (!warnedZoneMissingRef.current && Number.isFinite(egoLat) && Number.isFinite(egoLng)) {
-      warnedZoneMissingRef.current = true;
-      console.warn('[V2XMap] zone-source is missing when valid GPS coordinates arrived.');
-    }
+    if (!mapLoaded) return;
+    syncZoneSource(egoLat, egoLng, zoneRadius, egoSpeedKmh / 3.6);
   }, [zoneRadius, egoSpeedKmh, egoLat, egoLng, mapLoaded]);
 
   // Smoothly adjust map zoom when zoneRadius changes so the circle perimeter remains visible
@@ -476,6 +502,22 @@ export function V2XMap({
         map.addSource('zone-source', {
           type: 'geojson',
           data: createZoneGeoJSON(egoLng, egoLat, zoneRadiusRef.current, egoSpeedMsRef.current),
+        });
+      }
+
+      if (!map.getSource('zone-centers-source')) {
+        map.addSource('zone-centers-source', {
+          type: 'geojson',
+          data: {
+            type: 'FeatureCollection',
+            features: [
+              {
+                type: 'Feature',
+                properties: { redR: 80, yellowR: 250, greenR: 1000 },
+                geometry: { type: 'Point', coordinates: [egoLng, egoLat] },
+              },
+            ],
+          },
         });
       }
 
@@ -647,6 +689,11 @@ export function V2XMap({
     map.on('style.load', () => {
       styleReadyRef.current = true;
       ensureZoneAndRouteLayers();
+      syncZoneSource();
+    });
+
+    map.on('moveend', () => {
+      syncZoneSource();
     });
 
     map.once('idle', () => {
@@ -964,6 +1011,34 @@ export function V2XMap({
       buildHazardPenaltyFn()
     );
     applyRouteResult(result);
+    autoFollowRef.current = false;
+    setAutoFollow(false);
+    map.flyTo({ center: [dest.lng, dest.lat], zoom: 15, duration: 700 });
+  };
+
+  const handleStartNavigation = async () => {
+    const map = mapRef.current;
+    if (!map || !destination) return;
+    if (!routeResultRef.current || routeCoordsRef.current.length < 2) {
+      const result = await computeSafestRoute(
+        egoLat,
+        egoLng,
+        destination.lat,
+        destination.lng,
+        buildHazardPenaltyFn()
+      );
+      applyRouteResult(result);
+    }
+    setIsNavigating(true);
+    autoFollowRef.current = true;
+    setAutoFollow(true);
+    map.easeTo({
+      center: [egoLng, egoLat],
+      zoom: 17,
+      bearing: headingUp ? egoHeading : 0,
+      pitch: 45,
+      duration: 600,
+    });
   };
 
   const handleShowRoute = async () => {
@@ -1015,7 +1090,9 @@ export function V2XMap({
   };
 
   const handleClearDestination = () => {
+    setIsNavigating(false);
     setDestination(null);
+    mapRef.current?.easeTo({ pitch: 0, duration: 400 });
     setRouteDistanceMeters(null);
     setRouteEtaSeconds(null);
     setRouteStats(null);
@@ -1075,8 +1152,10 @@ export function V2XMap({
             routeDistanceMeters={routeDistanceMeters}
             routeEtaSeconds={routeEtaSeconds}
             routeStats={routeStats}
+            isNavigating={isNavigating}
             onSelectDestination={handleSelectDestination}
             onShowRoute={handleShowRoute}
+            onStartNavigation={handleStartNavigation}
             onClearDestination={handleClearDestination}
           />
           <CompassHud
@@ -1095,11 +1174,17 @@ export function V2XMap({
           />
 
           <div className="hidden sm:flex items-center gap-2 rounded-full bg-slate-900/90 border border-slate-700/80 px-3 py-1.5 text-[11px] font-mono text-slate-200 shadow-lg backdrop-blur-sm">
-            <span className="text-red-400 font-semibold">R: {Math.round(redRadius)}m</span>
-            <span className="text-slate-500">•</span>
-            <span className="text-yellow-400 font-semibold">Y: {Math.round(yellowRadius)}m</span>
-            <span className="text-slate-500">•</span>
-            <span className="text-emerald-400 font-semibold">G: {Math.round(greenRadius)}m</span>
+            <span className="text-slate-300">Zones: 3 rings</span>
+            <span className="text-slate-500">|</span>
+            <span className="text-red-400 font-semibold">{Math.round(redRadius)}</span>
+            <span className="text-slate-500">/</span>
+            <span className="text-yellow-400 font-semibold">{Math.round(yellowRadius)}</span>
+            <span className="text-slate-500">/</span>
+            <span className="text-emerald-400 font-semibold">{Math.round(greenRadius)}m</span>
+            <span className="text-slate-500">|</span>
+            <span className={zoneSrcOk ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+              src: {zoneSrcOk ? 'OK' : 'ERR'}
+            </span>
           </div>
 
           <div

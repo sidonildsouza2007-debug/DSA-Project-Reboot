@@ -334,6 +334,8 @@ export default function App() {
   const [coneWidth, setConeWidth] = useState(60);
   const [triggerRadius, setTriggerRadius] = useState(250);
   const [signType, setSignType] = useState('STOP');
+  const [linkedSignalId, setLinkedSignalId] = useState('');
+  const [staticAnchor, setStaticAnchor] = useState<{ lat: number; lng: number } | null>(null);
 
   useEffect(() => {
     phaseRingRef.current.updateDurations(redSec, greenSec, yellowSec);
@@ -668,15 +670,61 @@ export default function App() {
                 </div>
               )}
 
+              {nodeRole === 'SIGNAL' && (
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="text-slate-400">Static Anchor: </span>
+                    <span className="font-mono text-sky-300">
+                      {staticAnchor
+                        ? `${staticAnchor.lat.toFixed(5)}, ${staticAnchor.lng.toFixed(5)}`
+                        : 'Not locked'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (egoLat !== null && egoLng !== null) {
+                          setStaticAnchor({ lat: egoLat, lng: egoLng });
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 font-semibold"
+                    >
+                      {staticAnchor ? 'Re-Lock Anchor' : 'Lock Static Anchor'}
+                    </button>
+                    <input
+                      type="text"
+                      value={linkedSignalId}
+                      onChange={(e) => setLinkedSignalId(e.target.value)}
+                      placeholder="Linked Signal/Sign ID"
+                      className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-200 w-40"
+                    />
+                  </div>
+                </div>
+              )}
+
               {nodeRole === 'SIGN' && (
                 <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-                  <label className="block text-xs text-slate-400 mb-1">Sign Type</label>
+                  <label className="block text-xs text-slate-400 mb-1">Sign Type (12 Standard Signs)</label>
                   <select
                     value={signType}
                     onChange={(e) => setSignType(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200"
                   >
-                    {['STOP', 'SCHOOL_ZONE', 'SPEED_LIMIT_40', 'SHARP_TURN', 'PEDESTRIAN_CROSSING'].map((s) => (
+                    {[
+                      'STOP',
+                      'GIVE_WAY',
+                      'SPEED_LIMIT_40',
+                      'SPEED_LIMIT_60',
+                      'SCHOOL_ZONE',
+                      'PEDESTRIAN_CROSSING',
+                      'SHARP_TURN_LEFT',
+                      'SHARP_TURN_RIGHT',
+                      'NO_OVERTAKING',
+                      'RAILWAY_CROSSING',
+                      'MERGE_AHEAD',
+                      'SLIPPERY_ROAD',
+                    ].map((s) => (
                       <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>
                     ))}
                   </select>

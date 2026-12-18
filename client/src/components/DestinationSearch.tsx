@@ -26,8 +26,10 @@ interface DestinationSearchProps {
   routeDistanceMeters: number | null;
   routeEtaSeconds: number | null;
   routeStats?: RouteStats | null;
+  isNavigating?: boolean;
   onSelectDestination: (dest: DestinationInfo) => void;
   onShowRoute: () => void;
+  onStartNavigation?: () => void;
   onClearDestination: () => void;
 }
 
@@ -53,8 +55,10 @@ export function DestinationSearch({
   routeDistanceMeters,
   routeEtaSeconds,
   routeStats,
+  isNavigating = false,
   onSelectDestination,
   onShowRoute,
+  onStartNavigation,
   onClearDestination,
 }: DestinationSearchProps) {
   const [query, setQuery] = useState('');
@@ -119,7 +123,21 @@ export function DestinationSearch({
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search destination..."
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && results.length > 0) {
+              e.preventDefault();
+              const top = results[0];
+              onSelectDestination({
+                name: top.display_name.split(',')[0] || top.display_name,
+                lat: parseFloat(top.lat),
+                lng: parseFloat(top.lon),
+              });
+              setQuery('');
+              setResults([]);
+              setOpen(false);
+            }
+          }}
+          placeholder="Search destination & press Enter..."
           className="w-full bg-transparent px-2.5 py-2 text-xs text-slate-100 placeholder-slate-400 focus:outline-none"
         />
         {loading && (
@@ -196,16 +214,35 @@ export function DestinationSearch({
               onPointerDown={stopMapEvents}
               onTouchStart={stopMapEvents}
               className="pointer-events-auto flex items-center gap-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 px-2 py-1 text-[11px] font-semibold text-sky-300 transition-colors"
-              title="Show Route"
+              title="Show Direction (Preview)"
             >
               <Navigation className="h-3 w-3" />
-              <span>Show Route</span>
+              <span>Direction</span>
             </button>
+            {onStartNavigation && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onStartNavigation();
+                }}
+                onPointerDown={stopMapEvents}
+                onTouchStart={stopMapEvents}
+                className={`pointer-events-auto flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold border transition-colors ${
+                  isNavigating
+                    ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                    : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-500/40'
+                }`}
+                title="Start Navigation"
+              >
+                <span>{isNavigating ? 'Navigating' : 'Start'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onClearDestination}
               className="rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 p-1 text-slate-300 transition-colors"
-              title="Clear Destination"
+              title="Exit Route"
             >
               <X className="h-3.5 w-3.5" />
             </button>
