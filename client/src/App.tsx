@@ -377,7 +377,7 @@ export default function App() {
   };
 
   return (
-    <div className="fixed inset-0 h-[100dvh] w-full flex flex-col overflow-hidden bg-slate-950 text-slate-100">
+    <div className="min-h-screen w-full flex flex-col bg-slate-950 text-slate-100">
       {/* Vehicle Registration Modal */}
       {showModal && (
         <div className="fixed inset-0 z-[2000] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
@@ -508,7 +508,7 @@ export default function App() {
 
       {/* Main Content */}
       {/* Map Wrapper */}
-      <main className="relative flex-1 min-h-[42dvh] w-full overflow-hidden">
+      <main className="relative h-[65dvh] min-h-[360px] w-full shrink-0 overflow-hidden">
         {egoLat !== null && egoLng !== null ? (
           <V2XMap
             egoLat={egoLat}
@@ -596,7 +596,7 @@ export default function App() {
         </div>
 
         {!drawerCollapsed && (
-          <div className="max-h-[38dvh] overflow-y-auto overscroll-contain touch-pan-y p-3 grid grid-cols-1 lg:grid-cols-12 gap-3">
+          <div className="p-3 grid grid-cols-1 lg:grid-cols-12 gap-3">
           {activeTab === 'signal' && (
             <div className="lg:col-span-12 bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">

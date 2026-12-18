@@ -453,6 +453,10 @@ export function V2XMap({
     });
     resizeObserver.observe(mapContainerRef.current);
 
+    const handleWindowResize = () => map.resize();
+    window.addEventListener('resize', handleWindowResize);
+    map.resize();
+
     map.on('error', (ev) => {
       console.warn('[V2XMap] MapLibre tile/render error:', ev?.error || ev);
     });
@@ -716,6 +720,7 @@ export function V2XMap({
     mapRef.current = map;
 
     return () => {
+      window.removeEventListener('resize', handleWindowResize);
       resizeObserver.disconnect();
       destMarkerRef.current?.remove();
       destMarkerRef.current = null;
