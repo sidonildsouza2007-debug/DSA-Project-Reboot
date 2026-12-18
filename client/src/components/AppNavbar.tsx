@@ -22,6 +22,7 @@ interface AppNavbarProps {
   totalNodes: number;
   muted: boolean;
   onToggleMute: () => void;
+  onOpenRoleLogin?: () => void;
 }
 
 const TABS: { id: AppTab; label: string; icon: typeof MapIcon }[] = [
@@ -40,6 +41,7 @@ export function AppNavbar({
   totalNodes,
   muted,
   onToggleMute,
+  onOpenRoleLogin,
 }: AppNavbarProps) {
   const modeBadgeClass =
     nodeMode === 'EMERGENCY'
@@ -91,6 +93,16 @@ export function AppNavbar({
             {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
             <span className="hidden sm:inline">{muted ? 'Muted' : 'Voice'}</span>
           </button>
+
+          {onOpenRoleLogin && (
+            <button
+              type="button"
+              onClick={onOpenRoleLogin}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 transition"
+            >
+              <span>Role Login</span>
+            </button>
+          )}
 
           <button
             type="button"

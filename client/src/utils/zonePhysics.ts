@@ -15,6 +15,17 @@ export interface ZoneRadii {
   greenRadius: number;
 }
 
+export function metersToScreenRadius(
+  meters: number,
+  lat: number,
+  zoom: number
+): number {
+  if (!Number.isFinite(meters) || meters <= 0) return 0;
+  const metersPerPixel =
+    (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom);
+  return meters / Math.max(0.01, metersPerPixel);
+}
+
 export function clamp(val: number, min: number, max: number): number {
   return Math.min(Math.max(val, min), max);
 }

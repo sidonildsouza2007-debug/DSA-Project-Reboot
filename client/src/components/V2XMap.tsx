@@ -3,7 +3,7 @@ import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { Compass, Crosshair } from 'lucide-react';
 import { AnyNode } from '../types';
-import { computeZoneRadii, ZoneLevel } from '../utils/zonePhysics';
+import { computeZoneRadii, metersToScreenRadius, ZoneLevel } from '../utils/zonePhysics';
 import {
   computeSafestRoute,
   GraphNode,
@@ -295,6 +295,7 @@ export function V2XMap({
   const [routeToast, setRouteToast] = useState<string | null>(null);
   const [zoneSrcOk, setZoneSrcOk] = useState(false);
   const [isNavigating, setIsNavigating] = useState(false);
+  const [svgScreenCenter, setSvgScreenCenter] = useState<{ x: number; y: number; zoom: number } | null>(null);
   const destMarkerRef = useRef<maplibregl.Marker | null>(null);
   const routeCoordsRef = useRef<[number, number][]>([]);
   const routeResultRef = useRef<SafeRouteResult | null>(null);
@@ -694,6 +695,13 @@ export function V2XMap({
 
     map.on('moveend', () => {
       syncZoneSource();
+      const pt = map.project([egoLng, egoLat]);
+      setSvgScreenCenter({ x: pt.x, y: pt.y, zoom: map.getZoom() });
+    });
+
+    map.on('move', () => {
+      const pt = map.project([egoLng, egoLat]);
+      setSvgScreenCenter({ x: pt.x, y: pt.y, zoom: map.getZoom() });
     });
 
     map.once('idle', () => {
@@ -1137,6 +1145,36 @@ export function V2XMap({
         ref={mapContainerRef}
         className="absolute inset-0 w-full h-full"
       />
+
+      {/* SVG Ring Overlay Fallback (always visible, pointer-events-none) */}
+      {svgScreenCenter && greenRadius > 0 && (
+        <svg className="pointer-events-none absolute inset-0 z-10 w-full h-full overflow-visible">
+          <circle
+            cx={svgScreenCenter.x}
+            cy={svgScreenCenter.y}
+            r={metersToScreenRadius(greenRadius, egoLat, svgScreenCenter.zoom)}
+            fill="rgba(34, 197, 94, 0.08)"
+            stroke="#22c55e"
+            strokeWidth={1.5}
+          />
+          <circle
+            cx={svgScreenCenter.x}
+            cy={svgScreenCenter.y}
+            r={metersToScreenRadius(yellowRadius, egoLat, svgScreenCenter.zoom)}
+            fill="rgba(234, 179, 8, 0.12)"
+            stroke="#facc15"
+            strokeWidth={2}
+          />
+          <circle
+            cx={svgScreenCenter.x}
+            cy={svgScreenCenter.y}
+            r={metersToScreenRadius(redRadius, egoLat, svgScreenCenter.zoom)}
+            fill="rgba(239, 68, 68, 0.18)"
+            stroke="#ef4444"
+            strokeWidth={2.5}
+          />
+        </svg>
+      )}
 
       {/* Unified Floating Overlays Grid */}
       <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3">
